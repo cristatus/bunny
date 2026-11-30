@@ -281,6 +281,16 @@ func (s *State) repair() []string {
 
 // --- Mutations ---
 
+// ActivatesOnInstall reports whether install should replace the active shims.
+// An additional provider leaves the active provider's commands in place.
+func (s *State) ActivatesOnInstall(id, capability string) bool {
+	if capability == "" {
+		return true
+	}
+	active := s.ResolveProvider(capability)
+	return active == "" || active == id
+}
+
 // SetInstalled records a package install. If `provides` is set, the package
 // becomes the active provider for that capability only when no provider is
 // active yet; installing an additional provider (e.g. a second JDK) leaves the

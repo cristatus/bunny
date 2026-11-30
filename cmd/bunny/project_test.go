@@ -373,3 +373,41 @@ func TestProjectInstallAlignsItsOutput(t *testing.T) {
 		t.Errorf("status column is not aligned:\n%s", out)
 	}
 }
+
+func TestProjectPreflightKeepsActiveProviderCommands(t *testing.T) {
+	a, checkout := sdkApp(t)
+	addSDK(t, checkout, "jdk-17", "jdk", "17.0.1", "java", nil)
+	addSDK(t, checkout, "jdk-21", "jdk", "21.0.1", "javac", nil)
+	addSDK(t, checkout, "maven", "maven", "3.9.9", "java", []string{"jdk"})
+	installSDK(t, a, "jdk-17")
+
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".bunny-version"), []byte("jdk 21\nmaven maven\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	err := (&InstallCmd{Project: true}).Run(a)
+	if err == nil || !strings.Contains(err.Error(), `command "java" is already provided by "jdk-17"`) {
+		t.Errorf("install error = %v, want preflight command conflict", err)
+	}
+	if a.State.IsInstalled("jdk-21") || a.State.IsInstalled("maven") {
+		t.Errorf("preflight allowed a partial install: %v", a.State.Installed())
+	}
+}
+
+func TestProjectPreflightUsesDependencyOrder(t *testing.T) {
+	a, checkout := sdkApp(t)
+	addSDK(t, checkout, "jdk-21", "jdk", "21.0.1", "java", nil)
+	installSDK(t, a, "jdk-21")
+	addSDK(t, checkout, "jdk-21", "jdk", "21.0.2", "javac", nil)
+	addSDK(t, checkout, "gradle", "gradle", "9.0", "java", []string{"jdk"})
+
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".bunny-version"), []byte("gradle gradle\njdk 21\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	order, err := a.projectInstalls(project, true)
+	if err != nil || !slices.Equal(order, []string{"jdk-21", "gradle"}) {
+		t.Fatalf("project installs = %v, %v; want jdk-21 before gradle", order, err)
+	}
+}

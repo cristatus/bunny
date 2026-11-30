@@ -113,15 +113,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 	}
 	oldCommands := i.State.CommandsOwnedBy(id)
 	newCommands := binNames(m)
-	// A capability provider becomes active only when nothing already provides
-	// the capability, or when we're reinstalling the current active provider.
-	// Installing an additional provider (e.g. a second JDK) must not hijack the
-	// active one's shims — the user switches explicitly with `bunny use`.
-	active := ""
-	if m.Provides != "" {
-		active = i.State.ResolveProvider(m.Provides)
-	}
-	becomeActive := m.Provides == "" || active == "" || active == id
+	becomeActive := i.State.ActivatesOnInstall(id, m.Provides)
 	changedCommands := newCommands
 	if !becomeActive {
 		changedCommands = nil
@@ -140,7 +132,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 	if err := i.checkRequires(m); err != nil {
 		return err
 	}
-	if err := i.State.CheckCommandConflicts(id, m.Provides, binNames(m)); err != nil {
+	if err := i.State.CheckCommandConflicts(id, m.Provides, newCommands); err != nil {
 		return err
 	}
 	if err := i.checkIntegrationConflicts(id, m); err != nil {

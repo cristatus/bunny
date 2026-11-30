@@ -24,8 +24,9 @@ func (a *App) projectInstalls(cwd string, force bool) ([]string, error) {
 		return nil, fmt.Errorf("no project pins found from %s", cwd)
 	}
 	selected := map[string]*manifest.Manifest{}
-	ids := map[string]string{}
-	for _, capability := range slices.Sorted(maps.Keys(pins)) {
+	byID := map[string]*manifest.Manifest{}
+	caps := slices.Sorted(maps.Keys(pins))
+	for _, capability := range caps {
 		pin := pins[capability]
 		id := pin.PackageID()
 		var m *manifest.Manifest
@@ -45,22 +46,7 @@ func (a *App) projectInstalls(cwd string, force bool) ([]string, error) {
 			return nil, fmt.Errorf("%s does not provide SDK capability %s", id, capability)
 		}
 
-		selected[capability], ids[capability] = m, id
-	}
-	future := a.State.Clone()
-	for _, capability := range slices.Sorted(maps.Keys(pins)) {
-		m, id := selected[capability], ids[capability]
-		names := make([]string, 0, len(m.Bin))
-		for _, binary := range m.Bin {
-			names = append(names, binary.Name)
-		}
-		if err := future.CheckCommandConflicts(id, m.Provides, names); err != nil {
-			return nil, err
-		}
-		future.SetInstalled(id, m.Version, m.Provides, m.KindOf())
-		if err := future.SetProviderCommands(m.Provides, id, names); err != nil {
-			return nil, err
-		}
+		selected[capability], byID[id] = m, m
 	}
 	// Validate the full dependency graph before any download or installation.
 	var ordered []string
@@ -80,16 +66,14 @@ func (a *App) projectInstalls(cwd string, force bool) ([]string, error) {
 			dep := selected[depCap]
 			// A requirement can also name a particular package ID.
 			if dep == nil {
-				for cap, candidate := range selected {
-					if candidate.ID == depCap {
-						depCap, dep = cap, candidate
-						break
-					}
+				dep = byID[depCap]
+				if dep != nil {
+					depCap = dep.Provides
 				}
 			}
 			if dep != nil {
 				if constrained && verparse.MajorInt(dep.Version) < min {
-					return fmt.Errorf("%s requires %s, but project pins %s", m.ID, req, ids[depCap])
+					return fmt.Errorf("%s requires %s, but project pins %s", m.ID, req, dep.ID)
 				}
 				if err := visit(depCap); err != nil {
 					return err
@@ -103,13 +87,35 @@ func (a *App) projectInstalls(cwd string, force bool) ([]string, error) {
 			}
 		}
 		visiting[capability], visited[capability] = false, true
-		ordered = append(ordered, ids[capability])
+		ordered = append(ordered, m.ID)
 		return nil
 	}
-	caps := slices.Sorted(maps.Keys(pins))
 	for _, cap := range caps {
 		if err := visit(cap); err != nil {
 			return nil, err
+		}
+	}
+	// Check command ownership in the same order and with the same activation
+	// rules as the actual installs.
+	future := a.State.Clone()
+	for _, id := range ordered {
+		if future.IsInstalled(id) && !force {
+			continue
+		}
+		m := byID[id]
+		names := make([]string, 0, len(m.Bin))
+		for _, binary := range m.Bin {
+			names = append(names, binary.Name)
+		}
+		if err := future.CheckCommandConflicts(id, m.Provides, names); err != nil {
+			return nil, err
+		}
+		becomeActive := future.ActivatesOnInstall(id, m.Provides)
+		future.SetInstalled(id, m.Version, m.Provides, m.KindOf())
+		if becomeActive {
+			if err := future.SetProviderCommands(m.Provides, id, names); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return ordered, nil
