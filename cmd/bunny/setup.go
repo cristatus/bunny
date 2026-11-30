@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/charmbracelet/log"
@@ -169,24 +170,38 @@ func ensureRcInit(rcPath, root, bunnyBin, shell string) (bool, error) {
 	return err == nil, err
 }
 
-// staleRcInit returns the bunny init line rcPath runs when it was written for
-// another root, and "" otherwise. What decides the root is the one the line
-// pins, or that it pins none: an unpinned line left in place after a reinstall
-// under a custom BUNNY_HOME emits the ~/.bunny snippet in every shell.
-// How the line reaches bunny, by absolute path or through PATH, does not
-// matter, and a commented-out line runs nothing. Setup does not rewrite a line
-// the user may have edited, but "already configured" alone would claim a
-// shell setup that points somewhere else.
-func staleRcInit(rcPath, root, shell string) string {
+// initCommandWord matches the shell word immediately before the init argument.
+var initCommandWord = regexp.MustCompile(`(?:^|[\s(])((?:[^\s'"()|;\\]|\\.|'[^']*'|"[^"]*")+)\s+init\b`)
+
+// staleRcInit returns an active init line that points at another root or
+// explicitly invokes another installation, and "" when setup is current.
+func staleRcInit(rcPath, root, bunnyBin, shell string) string {
 	data, err := os.ReadFile(rcPath)
 	if err != nil {
 		return ""
 	}
 	quote := shellQuote
+	doubleEscape := dqEscape
 	if shell == "fish" {
 		quote = fishQuote
+		doubleEscape = fishDQ
 	}
 	pin := paths.EnvHome + "=" + quote(root)
+	currentBin := func(line string) bool {
+		match := initCommandWord.FindStringSubmatch(line)
+		if match == nil || !strings.Contains(match[1], "/") {
+			return true // No explicit executable path.
+		}
+		bin := match[1]
+		if bin == bunnyBin || bin == quote(bunnyBin) || bin == "\""+doubleEscape(bunnyBin)+"\"" {
+			return true
+		}
+		short := tildePath(bunnyBin)
+		if suffix, ok := strings.CutPrefix(short, "~/"); ok {
+			return bin == short || bin == "$HOME/"+suffix || bin == "\"$HOME/"+doubleEscape(suffix)+"\""
+		}
+		return false
+	}
 	var stale string
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
@@ -194,7 +209,8 @@ func staleRcInit(rcPath, root, shell string) string {
 			continue
 		}
 		pinned := strings.Contains(line, paths.EnvHome+"=")
-		if (root == "" && !pinned) || (root != "" && strings.Contains(line, pin)) {
+		currentRoot := (root == "" && !pinned) || (root != "" && strings.Contains(line, pin))
+		if currentRoot && currentBin(line) {
 			return ""
 		}
 		if stale == "" {
@@ -287,7 +303,7 @@ func (c *SetupCmd) Run(a *App) error {
 		} else {
 			log.Info("Shell rc already configured", "rc", rcPath)
 			p.Println(tildePath(rcPath) + " already configured")
-			if line := staleRcInit(rcPath, root, shell); line != "" {
+			if line := staleRcInit(rcPath, root, bunnyBin, shell); line != "" {
 				ui.Notice(fmt.Sprintf("%s runs %q, not what this install writes: %s",
 					tildePath(rcPath), line, strings.TrimSpace(initEvalLine(root, bunnyBin, shell))))
 			}

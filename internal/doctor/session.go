@@ -53,7 +53,7 @@ func SessionDataDirs() (string, bool) { return sessionDataDirs() }
 
 // BunnyInitRe matches a `bunny init` invocation in a shell rc or profile, in
 // any spelling setup or a user might have written.
-var BunnyInitRe = regexp.MustCompile(`bunny\s+init`)
+var BunnyInitRe = regexp.MustCompile(`bunny['"]?\s+init\b`)
 
 // profileRunsInit reports whether ~/.profile runs `bunny init`, which is how
 // setup reaches a desktop session that has no systemd user manager. A line

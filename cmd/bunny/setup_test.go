@@ -331,30 +331,57 @@ func TestStaleRcInitNamesALineForAnotherRoot(t *testing.T) {
 	defaultLine := initEvalLine("", "/h/.bunny/bin/bunny", "zsh")
 
 	write("# added by bunny setup\n" + defaultLine)
-	if got := staleRcInit(rc, "", "zsh"); got != "" {
+	if got := staleRcInit(rc, "", "/h/.bunny/bin/bunny", "zsh"); got != "" {
 		t.Errorf("the line this root writes is not stale: %q", got)
 	}
-	if got := staleRcInit(rc, "/opt/bunny", "zsh"); !strings.Contains(got, "/h/.bunny/bin/bunny") {
+	if got := staleRcInit(rc, "/opt/bunny", "/opt/bunny/bin/bunny", "zsh"); !strings.Contains(got, "/h/.bunny/bin/bunny") {
 		t.Errorf("an unpinned line under a custom root must be named, got %q", got)
 	}
 
 	write("# eval \"$(bunny init zsh)\"  # old\neval \"$(bunny init zsh)\"\n")
-	if got := staleRcInit(rc, "", "zsh"); got != "" {
+	if got := staleRcInit(rc, "", "/h/.bunny/bin/bunny", "zsh"); got != "" {
 		t.Errorf("a PATH-based line is equivalent and a comment runs nothing, got %q", got)
 	}
 
 	// A comment that would pin the right root runs nothing either: the active
 	// unpinned line below it is still the stale one.
 	write("# " + initEvalLine("/opt/bunny", "/opt/bunny/bin/bunny", "zsh") + defaultLine)
-	if got := staleRcInit(rc, "/opt/bunny", "zsh"); !strings.Contains(got, "/h/.bunny/bin/bunny") {
+	if got := staleRcInit(rc, "/opt/bunny", "/opt/bunny/bin/bunny", "zsh"); !strings.Contains(got, "/h/.bunny/bin/bunny") {
 		t.Errorf("a comment must not stand in for the active line, got %q", got)
 	}
 
 	write(initEvalLine("/opt/old", "/opt/old/bin/bunny", "zsh"))
-	if got := staleRcInit(rc, "/opt/bunny", "zsh"); !strings.Contains(got, "/opt/old") {
+	if got := staleRcInit(rc, "/opt/bunny", "/opt/bunny/bin/bunny", "zsh"); !strings.Contains(got, "/opt/old") {
 		t.Errorf("a line pinning another root must be named, got %q", got)
 	}
-	if got := staleRcInit(rc, "/opt/old", "zsh"); got != "" {
+	if got := staleRcInit(rc, "/opt/old", "/opt/old/bin/bunny", "zsh"); got != "" {
 		t.Errorf("a line pinning this root is not stale, got %q", got)
+	}
+}
+
+func TestStaleRcInitRecognizesLegacyExecutable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bunnyBin := filepath.Join(home, ".bunny", "bin", "bunny")
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			rc := filepath.Join(t.TempDir(), "rc")
+			legacyBin := filepath.Join(home, ".local", "bin", "bunny")
+			for _, line := range []string{
+				initEvalLine("", legacyBin, shell),
+				initEvalLine("", filepath.Join(home, "old install", "bin", "bunny"), shell),
+				strings.ReplaceAll(initEvalLine("", legacyBin, shell), legacyBin, "~/.local/bin/bunny"),
+			} {
+				if err := os.WriteFile(rc, []byte(line), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if got := staleRcInit(rc, "", bunnyBin, shell); got != strings.TrimSpace(line) {
+					t.Errorf("stale init = %q, want %q", got, line)
+				}
+				if added, err := ensureRcInit(rc, "", bunnyBin, shell); added || err != nil {
+					t.Errorf("setup changed an existing init line: added=%v, err=%v", added, err)
+				}
+			}
+		})
 	}
 }
