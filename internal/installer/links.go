@@ -49,8 +49,15 @@ func syncLink(p *paths.Paths, st *state.State, id, link string) error {
 	if current, err := os.Readlink(link); err == nil && current == target {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+	parent := filepath.Dir(link)
+	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err
 	}
-	return pointLink(link, target, filepath.Join(p.Staging(), "links", id))
+	// A configured link can live on a different filesystem from Bunny's root.
+	stage, err := os.MkdirTemp(parent, ".bunny-link-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(stage)
+	return pointLink(link, target, filepath.Join(stage, "link"))
 }
