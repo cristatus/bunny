@@ -80,7 +80,7 @@ func TestSingleRootLayout(t *testing.T) {
 		{p.Shim("node"), "/x/bin/node"},
 		{p.AppData("vscode"), "/x/data/vscode"},
 		{p.Cache(), "/x/cache"},
-		{p.AppDownloadCache("vscode"), "/x/cache/vscode"},
+		{p.AppDownloadCache("vscode"), "/x/cache/.downloads/vscode"},
 		{p.Store(), "/x/store"},
 		{p.PackageStore("jdk-21"), "/x/store/jdk-21"},
 		{p.VersionDir("jdk-21", "21.0.9"), "/x/store/jdk-21/21.0.9"},

@@ -555,6 +555,11 @@ func (i *Installer) Uninstall(id string, purge bool) error {
 	if err := os.RemoveAll(i.Paths.AppDownloadCache(id)); err != nil {
 		cleanupErrs = append(cleanupErrs, fmt.Errorf("remove cached downloads: %w", err))
 	}
+	if legacy := legacyDownloadCache(i.Paths, id); legacy != "" {
+		if err := os.RemoveAll(legacy); err != nil {
+			cleanupErrs = append(cleanupErrs, fmt.Errorf("remove legacy cached downloads: %w", err))
+		}
+	}
 	if purge {
 		log.Debug("Purging package data", "package", id, "path", i.Paths.AppData(id))
 		if err := os.RemoveAll(i.Paths.AppData(id)); err != nil {
@@ -703,6 +708,18 @@ func (i *Installer) fetchSources(ctx context.Context, m *manifest.Manifest, srcD
 		})
 	}
 	cacheDir := i.Paths.AppDownloadCache(m.ID)
+	if legacy := legacyDownloadCache(i.Paths, m.ID); legacy != "" {
+		if info, err := os.Lstat(legacy); err == nil && info.IsDir() {
+			if err := os.MkdirAll(filepath.Dir(cacheDir), 0755); err != nil {
+				return fmt.Errorf("create download cache root: %w", err)
+			}
+			if _, err := os.Lstat(cacheDir); os.IsNotExist(err) {
+				if err := os.Rename(legacy, cacheDir); err != nil {
+					log.Warn("Failed to move legacy download cache", "package", m.ID, "error", err)
+				}
+			}
+		}
+	}
 	paths, err := i.Download.FetchAllContext(ctx, cacheDir, dlSources, hook.Download)
 	if err != nil {
 		return fmt.Errorf("download: %w", err)

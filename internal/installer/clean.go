@@ -56,7 +56,10 @@ func (c *Cleaner) Clean(id string, all bool) (*Report, error) {
 		if err := manifest.ValidateID(id); err != nil {
 			return nil, fmt.Errorf("invalid package id %q: %w", id, err)
 		}
-		c.cleanOneCache(r, id, all)
+		c.cleanOneCache(r, id, c.Paths.AppDownloadCache(id), all)
+		if legacy := legacyDownloadCache(c.Paths, id); legacy != "" {
+			c.cleanOneCache(r, id, legacy, all)
+		}
 		c.cleanOneStaging(r, id)
 		c.cleanStore(r, id)
 		return r, errors.Join(r.Errors...)
@@ -70,19 +73,24 @@ func (c *Cleaner) Clean(id string, all bool) (*Report, error) {
 
 // --- per-app ---
 
-func (c *Cleaner) cleanOneCache(r *Report, id string, all bool) {
-	dir := c.Paths.AppDownloadCache(id)
+func (c *Cleaner) cleanOneCache(r *Report, id, dir string, all bool) {
 	if _, err := os.Stat(dir); err != nil {
 		if !os.IsNotExist(err) {
 			r.Errors = append(r.Errors, fmt.Errorf("inspect cache directory %s: %w", dir, err))
 		}
 		return
 	}
-	if all || !c.State.IsInstalled(id) {
-		c.removeAll(r, dir)
-		return
+	c.cleanPackageCache(r, id, dir, all)
+}
+
+// legacyDownloadCache is the old location for package downloads, except
+// where the name was also used by remote catalogs.
+func legacyDownloadCache(p *paths.Paths, id string) string {
+	dir := filepath.Join(p.Cache(), id)
+	if dir == p.CatalogCacheRoot() {
+		return ""
 	}
-	c.pruneCacheDir(r, id, dir)
+	return dir
 }
 
 // cleanOneStaging drops a package's abandoned staging dir.
@@ -118,8 +126,19 @@ func (c *Cleaner) cleanStore(r *Report, only string) {
 // --- all-apps ---
 
 func (c *Cleaner) cleanAllCache(r *Report, all bool) {
+	downloads := c.Paths.DownloadCacheRoot()
+	entries, err := os.ReadDir(downloads)
+	if err != nil && !os.IsNotExist(err) {
+		r.Errors = append(r.Errors, fmt.Errorf("read download cache directory: %w", err))
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			c.cleanPackageCache(r, e.Name(), filepath.Join(downloads, e.Name()), all)
+		}
+	}
+
 	cacheRoot := c.Paths.Cache()
-	entries, err := os.ReadDir(cacheRoot)
+	entries, err = os.ReadDir(cacheRoot)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			r.Errors = append(r.Errors, fmt.Errorf("read cache directory: %w", err))
@@ -132,6 +151,9 @@ func (c *Cleaner) cleanAllCache(r *Report, all bool) {
 		}
 		id := e.Name()
 		dir := filepath.Join(cacheRoot, id)
+		if dir == downloads {
+			continue
+		}
 		if dir == c.Paths.CatalogCacheRoot() {
 			// Catalog indexes, not package downloads: nothing here is named
 			// after a package, so the is-it-installed test below would delete
@@ -141,11 +163,8 @@ func (c *Cleaner) cleanAllCache(r *Report, all bool) {
 			}
 			continue
 		}
-		if all || !c.State.IsInstalled(id) {
-			c.removeAll(r, dir)
-			continue
-		}
-		c.pruneCacheDir(r, id, dir)
+		// Older layouts put package downloads directly under the cache root.
+		c.cleanPackageCache(r, id, dir, all)
 	}
 
 	if all {
@@ -157,6 +176,14 @@ func (c *Cleaner) cleanAllCache(r *Report, all bool) {
 			c.removeFile(r, filepath.Join(cacheRoot, e.Name()))
 		}
 	}
+}
+
+func (c *Cleaner) cleanPackageCache(r *Report, id, dir string, all bool) {
+	if all || !c.State.IsInstalled(id) {
+		c.removeAll(r, dir)
+		return
+	}
+	c.pruneCacheDir(r, id, dir)
 }
 
 func (c *Cleaner) cleanAllStaging(r *Report) {

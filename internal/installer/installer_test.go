@@ -1302,17 +1302,17 @@ func TestInstallPrunesOlderDownloadsAndUninstallDropsTheCache(t *testing.T) {
 	}
 	i := installerWith(t, map[string]*manifest.Manifest{"rg": m}, nil)
 	cache := i.Paths.AppDownloadCache("rg")
-	if err := os.MkdirAll(cache, 0755); err != nil {
-		t.Fatal(err)
-	}
-	stale := filepath.Join(cache, "rg-0.9.tar.gz")
-	if err := os.WriteFile(stale, []byte("old"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	legacy := filepath.Join(i.Paths.Cache(), "rg")
+	must(t, os.MkdirAll(legacy, 0755))
+	must(t, os.Rename(srcFile, filepath.Join(legacy, filepath.Base(srcFile))))
+	must(t, os.WriteFile(filepath.Join(legacy, "rg-0.9.tar.gz"), []byte("old"), 0644))
 	if err := i.Install(context.Background(), "rg", false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Error("legacy downloads should move into the new cache")
+	}
+	if _, err := os.Stat(filepath.Join(cache, "rg-0.9.tar.gz")); !os.IsNotExist(err) {
 		t.Error("older download should be pruned after install")
 	}
 	if entries, _ := os.ReadDir(cache); len(entries) != 1 {

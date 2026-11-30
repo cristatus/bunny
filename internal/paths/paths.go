@@ -176,10 +176,13 @@ func (p *Paths) Shim(name string) string { return filepath.Join(p.Bin(), name) }
 // install. It outlives an uninstall unless --purge is given.
 func (p *Paths) AppData(id string) string { return filepath.Join(p.Root, "data", id) }
 
-func (p *Paths) AppDownloadCache(id string) string { return filepath.Join(p.Cache(), id) }
+// DownloadCacheRoot holds package downloads. Its name cannot be a package
+// ID, so it cannot be mistaken for an old per-package cache directory.
+func (p *Paths) DownloadCacheRoot() string { return filepath.Join(p.Cache(), ".downloads") }
 
-// CatalogCacheRoot holds one directory per catalog. It shares the cache root
-// with the per-package download directories, so its name is not a package id.
+func (p *Paths) AppDownloadCache(id string) string { return filepath.Join(p.DownloadCacheRoot(), id) }
+
+// CatalogCacheRoot holds one directory per remote catalog.
 func (p *Paths) CatalogCacheRoot() string { return filepath.Join(p.Cache(), "catalogs") }
 
 // CatalogCache is where one named catalog caches what it reads.
