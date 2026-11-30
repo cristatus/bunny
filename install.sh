@@ -6,8 +6,8 @@
 #
 # Environment:
 #   BUNNY_VERSION   Specific version to install (e.g. v0.8.0). Defaults to latest.
-#   BUNNY_HOME      Bunny's root, as an absolute path. Defaults to ~/.bunny.
-#                   The binary lands at $BUNNY_HOME/bin/bunny.
+#   BUNNY_HOME      Bunny's root, as an absolute path. The binary lands at
+#                   $BUNNY_HOME/bin/bunny. If unset, uses the release's default.
 
 set -eu
 
@@ -32,8 +32,6 @@ if [ -n "${BUNNY_HOME:-}" ]; then
   *) die "BUNNY_HOME must be an absolute path (got: $BUNNY_HOME)" ;;
   esac
   INSTALL_DIR="$BUNNY_HOME/bin"
-else
-  INSTALL_DIR="$HOME/.bunny/bin"
 fi
 
 need curl
@@ -67,6 +65,14 @@ v*)
   num="$VERSION"
   ;;
 esac
+
+if [ -z "${BUNNY_HOME:-}" ]; then
+  # Releases through v0.8 use the XDG layout when BUNNY_HOME is unset.
+  case "$num" in
+  0.[0-8].*) INSTALL_DIR="$HOME/.local/bin" ;;
+  *) INSTALL_DIR="$HOME/.bunny/bin" ;;
+  esac
+fi
 
 tarball="bunny_${num}_linux_${arch}.tar.gz"
 base="https://github.com/$REPO/releases/download/$tag"
