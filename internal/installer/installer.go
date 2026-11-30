@@ -148,7 +148,14 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 	}
 
 	kind := m.KindOf()
-	destDir := i.destination(id, kind)
+	if i.State.IsInstalled(id) {
+		// An update keeps the existing install path even if the catalog kind changes.
+		kind = i.State.KindOf(id)
+		if !manifest.KnownKind(kind) {
+			kind = manifest.KindCLI
+		}
+	}
+	destDir := i.Paths.InstallDir(id, kind)
 	// The build has its own directory under the package's staging dir, which
 	// also holds what a reinstall sets aside: clearing the build must never
 	// reach the only copy of the tree being replaced.
@@ -771,17 +778,6 @@ func (p *placement) restoreStore() error {
 		return os.Rename(p.storeBackup, p.storeDir)
 	}
 	return nil
-}
-
-// destination is where an install lands: the path a package already occupies,
-// otherwise the root for its kind. An installed package is updated in place
-// because the catalog can change its kind, which would otherwise build a
-// second tree and abandon the first, still recorded and still on disk.
-func (i *Installer) destination(id, kind string) string {
-	if i.State.IsInstalled(id) {
-		return i.Paths.AppDir(id)
-	}
-	return i.Paths.InstallDir(id, kind)
 }
 
 func (i *Installer) preflightPlacement(id, version, finalDir string, force bool) error {

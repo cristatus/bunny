@@ -1325,3 +1325,28 @@ func TestInstallPrunesOlderDownloadsAndUninstallDropsTheCache(t *testing.T) {
 		t.Error("download cache should be gone after uninstall")
 	}
 }
+
+func TestKindChangingUpdateKeepsInstalledPath(t *testing.T) {
+	i := reviewInstaller(t)
+	manifests := i.Catalog.(*fakeCatalog).manifests
+	m := manifests["probe"]
+	link := filepath.Join(t.TempDir(), "tool")
+	i.Links = map[string]string{m.ID: link}
+	if err := i.Install(t.Context(), m.ID, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	original := i.Paths.AppDir(m.ID)
+
+	updated := *m
+	updated.Version, updated.Kind = "2", manifest.KindApp
+	manifests[m.ID] = &updated
+	if err := i.Install(t.Context(), m.ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if kind, dir := i.State.KindOf(m.ID), i.Paths.AppDir(m.ID); kind != manifest.KindCLI || dir != original {
+		t.Errorf("updated kind = %q, directory = %s, want cli at %s", kind, dir, original)
+	}
+	if target, err := filepath.EvalSymlinks(link); err != nil || target != i.Paths.VersionDir(m.ID, "2") {
+		t.Errorf("configured link resolves to %q, %v; want version 2", target, err)
+	}
+}
