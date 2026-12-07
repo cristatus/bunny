@@ -426,3 +426,20 @@ func TestLoadLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestDirsMustBeAnchored(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	cfg, err := Load(write(t, "dirs:\n  maven:\n    - \"{data}/repository\"\n    - \"~/.m2/repository\"\n    - /opt/cache\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"{data}/repository", "/home/u/.m2/repository", "/opt/cache"}
+	if !slices.Equal(cfg.Dirs["maven"], want) {
+		t.Errorf("dirs = %v, want %v", cfg.Dirs["maven"], want)
+	}
+	for _, bad := range []string{"repo", "{dat}/repo", "{data}/{nope}"} {
+		if _, err := Load(write(t, "dirs:\n  maven:\n    - \""+bad+"\"\n")); err == nil {
+			t.Errorf("%q must be rejected", bad)
+		}
+	}
+}

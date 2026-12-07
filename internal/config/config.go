@@ -15,6 +15,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -298,6 +299,9 @@ func (c *Config) Validate() error {
 	if err := c.validateLinks(); err != nil {
 		return err
 	}
+	if err := c.validateDirs(); err != nil {
+		return err
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Sandbox.Profiles)) {
 		if err := manifest.ValidateID(name); err != nil {
 			return fmt.Errorf("sandbox.profiles.%s: %w", name, err)
@@ -378,6 +382,37 @@ func (c *Config) validateLinks() error {
 		}
 		seen[path] = id
 		c.Links[id] = path
+	}
+	return nil
+}
+
+// dirRoots are the placeholders a dirs entry may start at: each expands to an
+// absolute path at launch.
+var dirRoots = []string{"{app}", "{bin}", "{data}", "{home}", "{share}"}
+
+var placeholderPattern = regexp.MustCompile(`\{[^{}]*\}`)
+
+// validateDirs holds each dirs entry to an absolute path, ~/, or a leading
+// path placeholder, so a typo cannot create directories relative to wherever
+// a launch happens to run.
+func (c *Config) validateDirs() error {
+	for _, key := range slices.Sorted(maps.Keys(c.Dirs)) {
+		for i, dir := range c.Dirs[key] {
+			field := fmt.Sprintf("dirs.%s[%d]", key, i)
+			for _, ph := range placeholderPattern.FindAllString(dir, -1) {
+				if !slices.Contains(dirRoots, ph) && ph != "{id}" && ph != "{version}" {
+					return fmt.Errorf("%s: unknown placeholder %s", field, ph)
+				}
+			}
+			if slices.ContainsFunc(dirRoots, func(root string) bool { return strings.HasPrefix(dir, root) }) {
+				continue
+			}
+			path, err := absPath(field, dir)
+			if err != nil {
+				return fmt.Errorf("%w (or start with one of %s)", err, strings.Join(dirRoots, ", "))
+			}
+			c.Dirs[key][i] = path
+		}
 	}
 	return nil
 }

@@ -202,6 +202,9 @@ dirs:
     - "{data}/repository"
 ```
 
+Each entry is an absolute path, a `~/` path, or starts with `{app}`, `{bin}`,
+`{data}`, `{home}` or `{share}`; anything else is a config error.
+
 ## `links`
 
 Keeps a path of your choosing as a link to a package's install directory, keyed
