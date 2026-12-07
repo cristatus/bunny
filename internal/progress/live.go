@@ -126,7 +126,7 @@ func (r *liveReporter) Download(pkg string, done, total int64) {
 }
 
 func (r *liveReporter) Done(pkg, status, version string) {
-	r.finish(r.compose(pkg, "✓", ansiGreen, status, version))
+	r.finish(func() string { return r.compose(pkg, "✓", ansiGreen, status, version) })
 }
 
 // Skip finalizes a package that was not acted on (e.g. already installed, or an
@@ -141,7 +141,7 @@ func (r *liveReporter) Skip(pkg, status, version string) {
 		trailing = "  " + version
 	}
 	line := finalLinePad(pkg, r.idWidth) + "  · " + s + trailing
-	r.finish(r.fit(r.dimLine(line)))
+	r.finish(func() string { return r.fit(r.dimLine(line)) })
 }
 
 // dimLine dims an entire (uncolored) line when color is enabled.
@@ -154,7 +154,7 @@ func (r *liveReporter) dimLine(s string) string {
 
 func (r *liveReporter) Fail(pkg string, err error) {
 	line := finalLinePad(pkg, r.idWidth) + "  " + r.paint(ansiRed, "✗") + " failed: " + err.Error()
-	r.finish(r.fit(line))
+	r.finish(func() string { return r.fit(line) })
 }
 
 func (r *liveReporter) Close() {
@@ -167,9 +167,11 @@ func (r *liveReporter) Close() {
 
 // finish clears the animated line and writes the settled line, committing it as
 // static text so subsequent output starts on a fresh line.
-func (r *liveReporter) finish(line string) {
+// finish builds the final line under the lock: fit reads the width the
+// ticker updates.
+func (r *liveReporter) finish(line func() string) {
 	r.mu.Lock()
-	fmt.Fprintf(r.w, "\r\x1b[K%s\n", line)
+	fmt.Fprintf(r.w, "\r\x1b[K%s\n", line())
 	r.active = false
 	r.mu.Unlock()
 }
