@@ -282,6 +282,7 @@ func TestHardenedHostModeDBusSelectsThePortalProxy(t *testing.T) {
 	}
 	p, hostHome := hardenedPrepared(t)
 	runtimeDir := envMap(p.Env)["XDG_RUNTIME_DIR"]
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	policy := finalized(t, &PackageSandbox{
 		Boundary: "hardened",
 		Features: map[string]bool{"dbus": true},
@@ -683,4 +684,35 @@ func TestExplainReportsAMaskedCwdAsHidden(t *testing.T) {
 	if row := projectRow("/work"); !strings.Contains(row, "read-only") {
 		t.Errorf("an ordinary cwd is bound read-only: %q", row)
 	}
+}
+
+func TestHardenedWriteGrantCannotUnprotectBunnyLayout(t *testing.T) {
+	p, hostHome := hardenedPrepared(t)
+	bin := filepath.Join(hostHome, ".local", "bunny", "bin")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	p.LayoutRoots = []string{bin}
+	policy := finalized(t, &PackageSandbox{
+		Boundary: "hardened",
+		FS:       FSPolicy{Write: []string{"~/.local"}, WriteSet: true},
+	})
+	plan, err := buildSandboxPlan(p, policy, "/work", hostHome, sandboxContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := indexSequence(plan.args, []string{"--bind", filepath.Join(hostHome, ".local"), filepath.Join(hostHome, ".local")})
+	reprotect := lastIndexSequence(plan.args, []string{"--ro-bind", bin, bin})
+	if grant < 0 || reprotect < grant {
+		t.Errorf("the shim directory must be bound read-only after the covering write grant: %v", plan.args)
+	}
+}
+
+func lastIndexSequence(values, sequence []string) int {
+	for i := len(values) - len(sequence); i >= 0; i-- {
+		if slices.Equal(values[i:i+len(sequence)], sequence) {
+			return i
+		}
+	}
+	return -1
 }

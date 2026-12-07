@@ -140,6 +140,7 @@ func buildHardenedPlan(p *Prepared, policy *PackageSandbox, plan sandboxPlan, ne
 	}
 	plan.configDir = configDir
 	args = append(args, configArgs...)
+	args = append(args, reprotectLayoutArgs(p, plan.context.WritableRoots, write)...)
 
 	// The baseline's private /run swallows the resolver configuration: on a
 	// systemd-resolved host /etc/resolv.conf is a symlink into /run, so it
@@ -344,8 +345,13 @@ func hardenedIntegrationBinds(policy *PackageSandbox, env hardenedEnv, overrides
 		}
 	}
 	if policy.feature("x11") && env.isolatedHome != "" {
-		xauth := filepath.Join(env.hostHome, ".Xauthority")
-		if _, err := os.Stat(xauth); err == nil {
+		// The host's own XAUTHORITY first: Xwayland keeps its cookie under
+		// /run, which the hardened layer hides.
+		xauth := os.Getenv("XAUTHORITY")
+		if !isRegularFile(xauth) {
+			xauth = filepath.Join(env.hostHome, ".Xauthority")
+		}
+		if isRegularFile(xauth) {
 			target := filepath.Join(env.isolatedHome, ".Xauthority")
 			args = append(args, "--ro-bind", xauth, target)
 			overrides["XAUTHORITY"] = target
@@ -361,4 +367,36 @@ func policySource(policy *PackageSandbox) string {
 		return "this package's sandbox policy"
 	}
 	return "the " + policy.Profile + " profile"
+}
+
+// reprotectLayoutArgs binds Bunny's executable and layout read-only again where
+// a writable grant (fs.write, the cwd, {data}) covers them: the host runs
+// those files later, so a payload that could rewrite them would escape. A
+// write grant inside a re-protected root is bound again after it, so a policy
+// that widens one specific path keeps it writable.
+func reprotectLayoutArgs(p *Prepared, writable, write []string) []string {
+	roots := slices.Clone(writable)
+	for _, root := range writable {
+		roots = append(roots, resolveReal(root))
+	}
+	protected := slices.Clone(p.LayoutRoots)
+	if exe, err := os.Executable(); err == nil {
+		protected = append(protected, exe)
+	}
+	var args []string
+	for _, path := range dedupSorted(protected) {
+		real := resolveReal(path)
+		if !pathCoveredBy(path, roots) && !pathCoveredBy(real, roots) {
+			continue
+		}
+		for _, target := range dedupSorted([]string{path, real}) {
+			args = bindIfExists(args, "--ro-bind", target)
+			for _, grant := range write {
+				if isAncestor(target, grant) {
+					args = append(args, "--bind", grant, grant)
+				}
+			}
+		}
+	}
+	return args
 }

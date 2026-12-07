@@ -400,6 +400,11 @@ var featureEndpoints = []struct {
 	},
 }
 
+func isRegularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
 func isUnixSocket(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode()&os.ModeSocket != 0
@@ -759,7 +764,9 @@ func buildSandboxPlan(p *Prepared, policy *PackageSandbox, cwd, hostHome string,
 
 	net := resolveNetwork(policy)
 	envValues := envMap(p.Env)
-	runtimeDir := envValues["XDG_RUNTIME_DIR"]
+	// Bunny's own environment, not the package's: a manifest or config env
+	// that moved XDG_RUNTIME_DIR would move the bus masks and socket binds.
+	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
 	if runtimeDir == "" {
 		runtimeDir = filepath.Join(runtimeStateRoot, strconv.Itoa(os.Getuid()))
 	}

@@ -89,6 +89,7 @@ func runPrepareStep(ctx context.Context, workDir, srcDir string, shadow map[stri
 	args = append(args,
 		"--chdir", srcDir,
 		"--unshare-all",
+		"--new-session",
 		"--die-with-parent",
 		"sh", "-c", command,
 	)

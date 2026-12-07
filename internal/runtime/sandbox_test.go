@@ -684,6 +684,7 @@ func TestDisabledFeaturesMaskDocumentedEndpoints(t *testing.T) {
 		Vars:     map[string]string{"data": t.TempDir()},
 		Env:      []string{"XDG_RUNTIME_DIR=" + runtimeDir, "SSH_AUTH_SOCK=" + sshSocket},
 	}
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	policy := finalized(t, &PackageSandbox{Home: "isolated", Features: map[string]bool{
 		"x11": false, "wayland": false, "dbus": false, "audio": false, "agents": false,
 	}})
@@ -725,6 +726,7 @@ func TestNetworkFalseForcesDBusMasksWithoutUnsettingItsVariable(t *testing.T) {
 		Vars:     map[string]string{"data": t.TempDir()},
 		Env:      []string{"XDG_RUNTIME_DIR=" + runtimeDir},
 	}
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	p.Env = append(p.Env, "DBUS_SESSION_BUS_ADDRESS=unix:path="+busSocket)
 	policy := finalized(t, &PackageSandbox{
 		Home: "isolated", Net: NetPolicy{Mode: "none"},
@@ -1344,5 +1346,28 @@ func TestExplainAbstractSessionBusCaveatFollowsTheNetworkNamespace(t *testing.T)
 				t.Errorf("caveat present = %v, want %v:\n%s", got, tc.reaches, out)
 			}
 		})
+	}
+}
+
+func TestPackageEnvCannotMoveRuntimeMasks(t *testing.T) {
+	hostRuntime := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", hostRuntime)
+	busSocket := filepath.Join(hostRuntime, "bus")
+	if err := os.WriteFile(busSocket, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Prepared{
+		Manifest: &manifest.Manifest{ID: "tool"},
+		BinPath:  "/opt/tool/tool",
+		Vars:     map[string]string{"data": t.TempDir()},
+		Env:      []string{"XDG_RUNTIME_DIR=" + t.TempDir()},
+	}
+	policy := finalized(t, &PackageSandbox{Home: "isolated", Net: NetPolicy{Mode: "none"}})
+	args, err := sandboxArgs(p, policy, "/work", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexSequence(args, []string{"--ro-bind", "/dev/null", busSocket}) < 0 {
+		t.Errorf("the host bus must stay masked whatever the package env says: %v", args)
 	}
 }

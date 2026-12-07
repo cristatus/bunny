@@ -104,6 +104,9 @@ func nftRuleset(egress []string, dns bool) (string, error) {
 	b.WriteString("    type filter hook output priority filter; policy drop;\n")
 	b.WriteString("    oifname \"lo\" accept\n")
 	b.WriteString("    ct state established,related accept\n")
+	// IPv6 neighbour discovery: ARP is outside the inet table, its IPv6
+	// counterpart is not, and without it no IPv6 gateway resolves.
+	b.WriteString("    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept\n")
 	if dns {
 		fmt.Fprintf(&b, "    ip daddr %s udp dport 53 accept\n", dnsForwardAddr)
 		fmt.Fprintf(&b, "    ip daddr %s tcp dport 53 accept\n", dnsForwardAddr)

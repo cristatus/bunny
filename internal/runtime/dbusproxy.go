@@ -210,6 +210,7 @@ func runSupervised(spec *dbusProxySpec, argv, env []string) error {
 		}
 	}
 	log.Debug("Supervised sandbox exit", "status", status)
+	spec.launch.cleanup() // os.Exit skips the deferred call
 	os.Exit(status)
 	return nil // unreachable
 }

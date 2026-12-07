@@ -748,7 +748,9 @@ a shim reads — the shim directory, `state.json`, the manifest snapshots, and
 the install roots — back on top, read-only. A shim therefore still resolves a
 toolchain inside the boundary, while no mutation command works: `bunny install`
 fails on the read-only install root. Only the package's own `{data}` is
-writable.
+writable. An `fs.write` grant broad enough to cover these paths, such as
+`~/.local` or `~/.bunny`, does not make them writable: they are bound
+read-only again on top of it, since the host later runs what they hold.
 
 These paths come from the resolved layout, not from the policy, so they follow
 `$BUNNY_HOME`, and a config file shared across machines stays correct. You never list them under `fs.read`. The tradeoff is that a hardened
