@@ -447,9 +447,9 @@ func (a *App) runGlobal(name string, args []string) error {
 const refreshDeadline = 5 * time.Second
 
 // refreshRemote updates the on-disk index of every remote catalog at once, since
-// sequential refreshes add up one round trip at a time. Failures are
-// debug-logged and ignored — falling back to whatever's cached is preferable to
-// bubbling network errors out of routine read paths.
+// sequential refreshes add up one round trip at a time. A failure falls back to
+// whatever's cached, with a warning: the update check that follows would
+// otherwise report "up to date" against an index of any age.
 func (a *App) refreshRemote() {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -459,7 +459,7 @@ func (a *App) refreshRemote() {
 		}
 		wg.Go(func() {
 			if err := e.remote.Refresh(); err != nil {
-				log.Debug("Remote catalog refresh failed; using cached index",
+				log.Warn("Catalog refresh failed; checking against the cached index",
 					"catalog", e.src.Name, "error", err)
 			}
 		})

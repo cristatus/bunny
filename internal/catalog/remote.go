@@ -101,12 +101,6 @@ func (r *Remote) cached() *Index {
 	return r.index
 }
 
-func (r *Remote) setCached(idx *Index) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.index = idx
-}
-
 // NewRemote constructs a Remote with the default HTTP client. cacheDir is this
 // catalog's own directory, so several remotes never overwrite one another's
 // index.
@@ -307,7 +301,7 @@ func (r *Remote) loadIndex() (*Index, error) {
 	if idx, err := r.loadCachedIndex(); err == nil {
 		if r.cacheFresh() {
 			log.Debug("Index cache hit", "packages", len(idx.Packages), "updated", idx.Updated)
-			r.setCached(idx)
+			idx, _ = r.adopt(idx, false) // a concurrent Refresh may hold a newer one
 			return idx, nil
 		}
 		log.Debug("Index cache stale, revalidating", "updated", idx.Updated,
@@ -352,6 +346,15 @@ func (r *Remote) loadIndex() (*Index, error) {
 }
 
 func (r *Remote) loadCachedIndex() (*Index, error) {
+	// The cache directory is keyed by catalog name, so a changed remote URL
+	// would otherwise keep serving the old catalog until the TTL ran out.
+	source, err := os.ReadFile(r.sourcePath())
+	if err != nil {
+		return nil, err
+	}
+	if string(source) != r.baseURL {
+		return nil, fmt.Errorf("cached index is from %s, not %s", source, r.baseURL)
+	}
 	data, err := os.ReadFile(r.indexPath)
 	if err != nil {
 		return nil, err
@@ -394,7 +397,16 @@ func (r *Remote) cacheIndex(idx *Index) error {
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteFile(r.indexPath, data, 0644)
+	if err := fsutil.WriteFile(r.indexPath, data, 0644); err != nil {
+		return err
+	}
+	// After the index: a crash between the two leaves a mismatch, a cache miss.
+	return fsutil.WriteFile(r.sourcePath(), []byte(r.baseURL), 0644)
+}
+
+// sourcePath records which URL the cached index came from.
+func (r *Remote) sourcePath() string {
+	return filepath.Join(filepath.Dir(r.indexPath), "source")
 }
 
 func (r *Remote) cacheFresh() bool {

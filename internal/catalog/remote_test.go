@@ -15,19 +15,28 @@ import (
 	"time"
 )
 
-// seedStaleIndex writes a cached index and backdates it past the TTL, so the
-// next read takes the revalidation path. Seeded through the remote's own
-// IndexPath, not a hardcoded one.
-func seedStaleIndex(t *testing.T, path, body string) {
+// seedIndex writes a cached index as the remote's own cacheIndex would,
+// recording the URL it came from.
+func seedIndex(t *testing.T, r *Remote, body string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(r.IndexPath()), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+	if err := os.WriteFile(r.IndexPath(), []byte(body), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(r.sourcePath(), []byte(r.baseURL), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedStaleIndex seeds a cached index and backdates it past the TTL, so the
+// next read takes the revalidation path.
+func seedStaleIndex(t *testing.T, r *Remote, body string) {
+	t.Helper()
+	seedIndex(t, r, body)
 	stale := time.Now().Add(-indexTTL - time.Hour)
-	if err := os.Chtimes(path, stale, stale); err != nil {
+	if err := os.Chtimes(r.IndexPath(), stale, stale); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -263,7 +272,7 @@ func TestRemoteRefreshesExpiredIndexAndFallsBackWhenOffline(t *testing.T) {
 		"https://x/index.json": freshIndex,
 	}))
 	indexPath := r.IndexPath()
-	seedStaleIndex(t, indexPath, testIndex)
+	seedStaleIndex(t, r, testIndex)
 	pkgs, err := r.List()
 	if err != nil {
 		t.Fatal(err)
@@ -308,7 +317,7 @@ func TestRemoteStaleIndexDoesNotBlockOnSlowFetch(t *testing.T) {
 	})
 	r.revalidateTimeout = 20 * time.Millisecond
 	indexPath := r.IndexPath()
-	seedStaleIndex(t, indexPath, testIndex)
+	seedStaleIndex(t, r, testIndex)
 
 	start := time.Now()
 	pkgs, err := r.List()
@@ -347,12 +356,7 @@ func TestListCached(t *testing.T) {
 	r := NewRemote("https://example.invalid", dir).WithHTTPGet(func(string) (*http.Response, error) {
 		return nil, fmt.Errorf("network must not be used")
 	})
-	if err := os.MkdirAll(filepath.Dir(r.IndexPath()), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(r.IndexPath(), []byte(idx), 0644); err != nil {
-		t.Fatal(err)
-	}
+	seedIndex(t, r, idx)
 	pkgs, err := r.ListCached()
 	if err != nil {
 		t.Fatal(err)
@@ -477,7 +481,7 @@ func TestRemoteSlowRevalidationDoesNotReplaceANewerRefresh(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	r.revalidateTimeout = 20 * time.Millisecond
-	seedStaleIndex(t, r.IndexPath(), testIndex)
+	seedStaleIndex(t, r, testIndex)
 
 	if _, err := r.List(); err != nil { // starts the revalidation, serves stale
 		t.Fatal(err)
@@ -495,5 +499,22 @@ func TestRemoteSlowRevalidationDoesNotReplaceANewerRefresh(t *testing.T) {
 	onDisk, err := r.loadCachedIndex()
 	if err != nil || !onDisk.Updated.Equal(want) {
 		t.Errorf("on-disk index = %v, %v; want the refreshed one", onDisk, err)
+	}
+}
+
+func TestCachedIndexFromAnotherURLIsAMiss(t *testing.T) {
+	cache := t.TempDir()
+	old := NewRemote("https://old", cache)
+	seedIndex(t, old, testIndex)
+	moved := strings.Replace(testIndex, `"version": "14.1.0"`, `"version": "15.0.0"`, 1)
+	r := NewRemote("https://new", cache).WithHTTPGet(fakeHTTP(map[string]string{
+		"https://new/index.json": moved,
+	}))
+	idx, err := r.loadIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fmt.Sprint(idx.Packages), "15.0.0") {
+		t.Errorf("a changed remote URL must refetch, got %+v", idx.Packages)
 	}
 }
