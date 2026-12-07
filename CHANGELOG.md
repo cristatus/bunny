@@ -49,6 +49,26 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Sandbox: a package's own `XDG_RUNTIME_DIR` no longer moves the session bus
+  mask or socket binds, `prepare:` steps run in their own session, and the
+  ephemeral home and `persist` entries are opened when bwrap starts, so a
+  running instance cannot swap them for a link to the host home.
+- Hardened sandbox: a broad `fs.write` grant keeps Bunny's shims, store and
+  binary read-only, and X11 finds the Xwayland cookie under `/run`.
+- An unknown key under a sandbox `net:` mapping, or a `dirs:` entry that is
+  not an absolute path, `~/` path or path placeholder, is a config error.
+- `bunny reshim` keeps the shim of a command a package has taken over from a
+  global npm install.
+- A remote catalog whose URL changed is fetched again rather than served from
+  the old cache, and `bunny update` warns when it can only check the cached
+  index.
+- A failed install clears its transaction, so a later command does not stop
+  on it, and a replaced version that cannot be deleted is left to
+  `bunny clean`.
+- Two packages declaring the same desktop entry no longer replace or remove
+  each other's.
+- Doctor accepts an install reached through a symlinked home, such as
+  `/home` → `/var/home`.
 - Installing or removing an inactive SDK preserves the active provider's shims,
   including when installation rolls back after a state-save failure.
 - `bunny dev update` reads a download's size from a one-byte ranged request
