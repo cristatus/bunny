@@ -260,3 +260,42 @@ func TestInterruptedUpgradeRestoresLegacyTreeWithoutMarker(t *testing.T) {
 		t.Fatalf("legacy installation was not restored: %s", reloaded.VersionOf("probe"))
 	}
 }
+
+// A committed reinstall whose replaced tree cannot be deleted leaves litter
+// for bunny clean; recovery must not refuse every later command over it.
+func TestRecoveryAfterCommitToleratesAnUndeletableBackup(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	i := reviewInstaller(t)
+	if err := i.Install(context.Background(), "probe", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(i.Paths.VersionDir("probe", "1.0"), "locked")
+	if err := os.MkdirAll(locked, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "f"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0555); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(i.Paths.StagingDir("probe"), "replaced", "locked")
+	t.Cleanup(func() { _ = os.Chmod(backup, 0755); _ = os.Chmod(locked, 0755) })
+
+	save := i.SaveState
+	i.SaveState = func(st *state.State, path string) error {
+		if err := save(st, path); err != nil {
+			return err
+		}
+		panic("simulated process death after commit")
+	}
+	func() { defer func() { _ = recover() }(); _ = i.Install(context.Background(), "probe", true, nil) }()
+	if err := RecoverPendingInstall(i.Paths); err != nil {
+		t.Fatalf("recovery must not fail over a leftover backup: %v", err)
+	}
+	if _, err := os.Lstat(i.Paths.TransactionFile()); !os.IsNotExist(err) {
+		t.Errorf("transaction must be cleared: %v", err)
+	}
+}

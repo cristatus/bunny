@@ -29,7 +29,7 @@ func SyncLinks(p *paths.Paths, st *state.State, links map[string]string) error {
 }
 
 func syncLink(p *paths.Paths, st *state.State, id, link string) error {
-	if link == p.Root || strings.HasPrefix(link, p.Root+string(filepath.Separator)) {
+	if insideRoot(p.Root, link) {
 		return fmt.Errorf("%s is inside bunny's root", link)
 	}
 	if info, err := os.Lstat(link); err == nil {
@@ -53,11 +53,41 @@ func syncLink(p *paths.Paths, st *state.State, id, link string) error {
 	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err
 	}
-	// A configured link can live on a different filesystem from Bunny's root.
-	stage, err := os.MkdirTemp(parent, ".bunny-link-")
-	if err != nil {
-		return err
+	// Staged beside the link: it can live on a different filesystem from
+	// Bunny's root. A fixed name, so a crash leaves one hidden link the next
+	// sync replaces rather than litter nothing ever removes.
+	tmp := filepath.Join(parent, "."+filepath.Base(link)+".bunny-tmp")
+	if info, err := os.Lstat(tmp); err == nil && info.Mode()&os.ModeSymlink == 0 {
+		return fmt.Errorf("%s is in the way of staging the link", tmp)
 	}
-	defer os.Remove(stage)
-	return pointLink(link, target, filepath.Join(stage, "link"))
+	return pointLink(link, target, tmp)
+}
+
+// insideRoot reports whether path, or the directory it resolves into, lies in
+// root: a link reached through a symlinked directory is still inside.
+func insideRoot(root, path string) bool {
+	within := func(root, path string) bool {
+		return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+	}
+	if within(root, path) {
+		return true
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		realRoot = root
+	}
+	// Resolve the parents, never the link itself, which points into the root
+	// by design; the nearest existing ancestor decides.
+	dir, rest := filepath.Dir(path), filepath.Base(path)
+	for {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return within(realRoot, filepath.Join(real, rest))
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
 }

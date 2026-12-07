@@ -600,6 +600,10 @@ func TestForceInstallRollsBackWhenNewDesktopIntegrationFails(t *testing.T) {
 	if err := i.Install(context.Background(), "tool", true, nil); err == nil {
 		t.Fatal("update with failed desktop integration succeeded")
 	}
+	// Left behind, the journal would be judged against a later command's state.
+	if _, err := os.Lstat(i.Paths.TransactionFile()); !os.IsNotExist(err) {
+		t.Errorf("a rolled-back install must clear its transaction: %v", err)
+	}
 	if got := i.State.Packages["tool"].Version; got != "1" {
 		t.Errorf("installed version = %q, want 1", got)
 	}

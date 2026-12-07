@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/charmbracelet/log"
+
 	"github.com/cristatus/bunny/internal/desktop"
 	"github.com/cristatus/bunny/internal/fsutil"
 	"github.com/cristatus/bunny/internal/manifest"
@@ -219,9 +221,11 @@ func RecoverPendingInstall(p *paths.Paths) error {
 		if !j.isNewTree(j.StoreDir) {
 			return fmt.Errorf("committed transaction destination %s is inconsistent", j.StoreDir)
 		}
+		// The install is committed; a backup that will not go away is litter
+		// for bunny clean, not a reason to refuse every later command.
 		if j.isOwnTree(backup) {
 			if err := removeOwnedTree(backup); err != nil {
-				return err
+				log.Warn("Failed to remove the replaced version; bunny clean retries it", "path", backup, "error", err)
 			}
 		}
 	} else {

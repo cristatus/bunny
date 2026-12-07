@@ -244,16 +244,25 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 		cleanup()
 		return fmt.Errorf("record install transaction: %w", err)
 	}
+	// abort ends a failed install once the in-process rollback has run: recovery
+	// replays the journal, which is idempotent, and clears it. Left behind, the
+	// journal would be judged against whatever state a later command saves.
+	abort := func() {
+		if err := RecoverPendingInstall(i.Paths); err != nil {
+			log.Warn("Failed to clear the install transaction; the next bunny command retries it", "package", id, "error", err)
+			cleanup()
+		}
+	}
 
 	hook.Phase("installing")
 	placed, err := i.place(id, m.Version, destDir, pkgDir)
 	if err != nil {
-		cleanup()
+		abort()
 		return err
 	}
 	if err := journal.captureIntegration(i, oldManifest, m); err != nil {
 		_ = placed.Rollback()
-		cleanup()
+		abort()
 		return fmt.Errorf("record integration transaction: %w", err)
 	}
 
@@ -265,7 +274,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 		if err := i.installShims(m); err != nil {
 			*i.State = *stateBefore
 			i.rollbackInstall(placed, replacedCommands, changedCommands)
-			cleanup()
+			abort()
 			return fmt.Errorf("install shims: %w", err)
 		}
 		log.Debug("Installed shims", "package", id, "dir", i.Paths.Bin(), "commands", newCommands)
@@ -276,7 +285,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 		*i.State = *stateBefore
 		i.rollbackInstall(placed, replacedCommands, changedCommands)
 		i.restoreOldDesktopIntegration(oldManifest, id, placed.finalDir)
-		cleanup()
+		abort()
 		return fmt.Errorf("install desktop integration: %w", err)
 	}
 
@@ -286,7 +295,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 		*i.State = *stateBefore
 		i.rollbackInstall(placed, replacedCommands, changedCommands)
 		i.restoreDesktopIntegration(oldManifest, m, integrationFiles, id, placed.finalDir)
-		cleanup()
+		abort()
 		return fmt.Errorf("cache installed manifest: %w", err)
 	}
 	if err := i.removeShims(shim.Difference(replacedCommands, newCommands)); err != nil {
@@ -296,7 +305,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 		}
 		i.rollbackInstall(placed, replacedCommands, changedCommands)
 		i.restoreDesktopIntegration(oldManifest, m, integrationFiles, id, placed.finalDir)
-		cleanup()
+		abort()
 		return fmt.Errorf("remove stale shims: %w", err)
 	}
 
@@ -312,7 +321,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 			}
 			i.rollbackInstall(placed, replacedCommands, changedCommands)
 			i.restoreDesktopIntegration(oldManifest, m, integrationFiles, id, placed.finalDir)
-			cleanup()
+			abort()
 			return fmt.Errorf("activate provider commands: %w", err)
 		}
 	case m.Provides == "":
@@ -327,7 +336,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 		}
 		i.rollbackInstall(placed, replacedCommands, changedCommands)
 		i.restoreDesktopIntegration(oldManifest, m, integrationFiles, id, placed.finalDir)
-		cleanup()
+		abort()
 		return fmt.Errorf("save state: %w", err)
 	}
 	commitErr := placed.Commit()

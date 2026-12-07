@@ -118,8 +118,8 @@ func (c *Cleaner) cleanStore(r *Report, only string) {
 		if only != "" && filepath.Base(pkg) != only {
 			continue
 		}
-		c.removeAll(r, path)
-		_ = os.Remove(pkg) // the package's store dir, once nothing is left in it
+		c.remove(r, path, removeOwnedTree) // keeps the marker until the rest is gone
+		_ = os.Remove(pkg)                 // the package's store dir, once nothing is left in it
 	}
 }
 
@@ -287,9 +287,11 @@ func pruneDownloads(p *paths.Paths, m *manifest.Manifest) {
 
 // --- removal helpers ---
 
-func (c *Cleaner) removeAll(r *Report, path string) {
+func (c *Cleaner) removeAll(r *Report, path string) { c.remove(r, path, os.RemoveAll) }
+
+func (c *Cleaner) remove(r *Report, path string, removeFn func(string) error) {
 	bytes := dirSize(path)
-	if err := os.RemoveAll(path); err != nil {
+	if err := removeFn(path); err != nil {
 		log.Warn("Failed to remove", "path", path, "error", err)
 		r.Errors = append(r.Errors, fmt.Errorf("remove %s: %w", path, err))
 		return
