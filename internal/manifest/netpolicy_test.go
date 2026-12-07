@@ -165,3 +165,11 @@ func TestSandboxNetAcceptsScalarOrMapping(t *testing.T) {
 		t.Error("an unknown net mode must be rejected")
 	}
 }
+
+func TestSandboxNetRejectsUnknownKeys(t *testing.T) {
+	var policy SandboxPolicy
+	err := yaml.Unmarshal([]byte("net:\n  mode: private\n  egres: [10.0.0.0/8]\n"), &policy)
+	if err == nil || !strings.Contains(err.Error(), "egres") {
+		t.Fatalf("a misspelled key must fail decoding, got %v", err)
+	}
+}

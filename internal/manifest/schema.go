@@ -153,6 +153,17 @@ func (n *SandboxNet) UnmarshalYAML(node *yaml.Node) error {
 		*n = SandboxNet{Mode: mode}
 		return nil
 	}
+	// node.Decode starts a fresh decoder without KnownFields, so check keys
+	// here: a misspelled egress would otherwise mean unrestricted egress.
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i < len(node.Content); i += 2 {
+			switch key := node.Content[i].Value; key {
+			case "mode", "inbound", "egress":
+			default:
+				return fmt.Errorf("line %d: field %s not found in type manifest.SandboxNet", node.Content[i].Line, key)
+			}
+		}
+	}
 	type rawNet SandboxNet // shed this method, keep the field tags
 	var raw rawNet
 	if err := node.Decode(&raw); err != nil {
