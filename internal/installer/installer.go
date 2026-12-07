@@ -971,7 +971,7 @@ func (i *Installer) installDesktopIntegration(m *manifest.Manifest, owned []stri
 func (i *Installer) removeDesktopIntegration(m *manifest.Manifest, files []string) error {
 	var errs []error
 	if m != nil {
-		if err := desktop.RemoveEntries(i.Paths, m.Desktop); err != nil {
+		if err := desktop.RemoveEntries(i.Paths, m.Desktop, m.ID); err != nil {
 			errs = append(errs, err)
 		}
 	}

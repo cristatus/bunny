@@ -74,7 +74,7 @@ func TestRemoveEntries(t *testing.T) {
 	dst := filepath.Join(p.Desktop(), "x.desktop")
 	os.WriteFile(dst, []byte("[Desktop Entry]\n"+managedKey+"=code\n"), 0644)
 
-	if err := RemoveEntries(p, []manifest.DesktopEntry{{ID: "x.desktop"}}); err != nil {
+	if err := RemoveEntries(p, []manifest.DesktopEntry{{ID: "x.desktop"}}, "code"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dst); !os.IsNotExist(err) {
@@ -100,7 +100,7 @@ func TestEntriesNotOwnedByBunnyAreLeftAlone(t *testing.T) {
 	if err := InstallEntries(p, entries, nil, "code"); err == nil {
 		t.Error("installing over a foreign entry should be refused")
 	}
-	if err := RemoveEntries(p, entries); err != nil {
+	if err := RemoveEntries(p, entries, "code"); err != nil {
 		t.Fatalf("removal should skip, not fail: %v", err)
 	}
 	data, err := os.ReadFile(dst)
@@ -436,5 +436,22 @@ func TestRemoveIconsOnlyTouchesTheDeclaredExtension(t *testing.T) {
 	}
 	if data, err := os.ReadFile(svg); err != nil || string(data) != "<svg/>" {
 		t.Errorf("removed an icon bunny never installed: %q, %v", data, err)
+	}
+}
+
+func TestEntriesOfAnotherPackageAreLeftAlone(t *testing.T) {
+	p := paths.At(t.TempDir())
+	entries := []manifest.DesktopEntry{{ID: "shared.desktop", Name: "A", Exec: "a"}}
+	if err := InstallEntries(p, entries, nil, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallEntries(p, entries, nil, "b"); err == nil {
+		t.Error("b must not overwrite a's entry")
+	}
+	if err := RemoveEntries(p, entries, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(p.Desktop(), "shared.desktop")); err != nil {
+		t.Errorf("removing b must keep a's entry: %v", err)
 	}
 }

@@ -30,7 +30,7 @@ func InstallEntries(p *paths.Paths, entries []manifest.DesktopEntry, vars map[st
 	}
 	for _, d := range entries {
 		dst := filepath.Join(p.Desktop(), d.ID)
-		if err := checkEntryOwned(dst); err != nil {
+		if err := checkEntryOwned(dst, pkgID); err != nil {
 			return err
 		}
 		content := buildDesktopEntry(&d, vars, pkgID)
@@ -43,12 +43,12 @@ func InstallEntries(p *paths.Paths, entries []manifest.DesktopEntry, vars map[st
 }
 
 // RemoveEntries deletes .desktop files referenced by the manifest, skipping
-// any that bunny did not write.
-func RemoveEntries(p *paths.Paths, entries []manifest.DesktopEntry) error {
+// any that bunny did not write for pkgID.
+func RemoveEntries(p *paths.Paths, entries []manifest.DesktopEntry, pkgID string) error {
 	var errs []error
 	for _, d := range entries {
 		path := filepath.Join(p.Desktop(), d.ID)
-		if err := checkEntryOwned(path); err != nil {
+		if err := checkEntryOwned(path, pkgID); err != nil {
 			log.Warn("Leaving desktop entry alone", "id", d.ID, "reason", err)
 			continue
 		}
@@ -63,10 +63,11 @@ func RemoveEntries(p *paths.Paths, entries []manifest.DesktopEntry) error {
 // space for exactly this, and desktops ignore unknown ones.
 const managedKey = "X-Bunny-Package"
 
-// checkEntryOwned refuses an existing .desktop file bunny did not write.
-// Bunny's share dir is its own, but clobbering a file someone put there by
-// hand is not recoverable, and the check costs one read.
-func checkEntryOwned(path string) error {
+// checkEntryOwned refuses an existing .desktop file bunny did not write for
+// pkgID. Bunny's share dir is its own, but clobbering a file someone put there
+// by hand, or another package's entry with the same id, is not recoverable,
+// and the check costs one read.
+func checkEntryOwned(path, pkgID string) error {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -75,8 +76,11 @@ func checkEntryOwned(path string) error {
 		return fmt.Errorf("inspect desktop entry %s: %w", filepath.Base(path), err)
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), managedKey+"=") {
-			return nil
+		if owner, ok := strings.CutPrefix(strings.TrimSpace(line), managedKey+"="); ok {
+			if owner == pkgID {
+				return nil
+			}
+			return fmt.Errorf("%s belongs to package %s", path, owner)
 		}
 	}
 	return fmt.Errorf("%s was not created by bunny", path)
