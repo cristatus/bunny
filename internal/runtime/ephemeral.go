@@ -20,8 +20,9 @@ import (
 // Entries are symlink-resolved and refused if they land outside home. The
 // manifest-time check sees only a literal ".." escape, so an earlier
 // isolated run could otherwise plant a symlink a later ephemeral run
-// follows out. The resolved path is what gets bound, not the original.
-func persistBindArgs(home string, persist []string) ([]string, error) {
+// follows out. That check here is for the early error; the bind itself is
+// pinned (pin.go) and resolved again, beneath home, when bwrap starts.
+func persistBindArgs(home, pin string, persist []string) ([]string, error) {
 	if len(persist) == 0 {
 		return nil, nil
 	}
@@ -46,26 +47,26 @@ func persistBindArgs(home string, persist []string) ([]string, error) {
 		if real != realHome && !isAncestor(realHome, real) {
 			return nil, fmt.Errorf("sandbox persist path %s resolves to %s, outside the isolated home: refusing to bind a path a symlink could redirect out of the sandbox", path, real)
 		}
-		args = append(args, "--bind", real, path)
+		args = append(args, pin+"-bind", home, filepath.Clean(rel), path)
 	}
 	return args, nil
 }
 
 // ephemeralOverlayArgs seeds HOME from isolatedHome and discards writes to
 // a tmpfs upper, or nil when the policy is not ephemeral.
-func ephemeralOverlayArgs(policy *PackageSandbox, isolatedHome string) []string {
+func ephemeralOverlayArgs(policy *PackageSandbox, isolatedHome, pin string) []string {
 	if policy.Home != "ephemeral" {
 		return nil
 	}
-	return []string{"--overlay-src", isolatedHome, "--tmp-overlay", isolatedHome}
+	return []string{pin + "-overlay", isolatedHome, "--tmp-overlay", isolatedHome}
 }
 
 // ephemeralPersistArgs skips persistBindArgs for a non-ephemeral policy.
-func ephemeralPersistArgs(policy *PackageSandbox, isolatedHome string) ([]string, error) {
+func ephemeralPersistArgs(policy *PackageSandbox, isolatedHome, pin string) ([]string, error) {
 	if policy.Home != "ephemeral" {
 		return nil, nil
 	}
-	return persistBindArgs(isolatedHome, policy.Persist)
+	return persistBindArgs(isolatedHome, pin, policy.Persist)
 }
 
 // CheckOverlaySupport probes for unprivileged overlayfs in a user namespace

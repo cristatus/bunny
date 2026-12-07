@@ -233,6 +233,12 @@ func execUnderPasta(p *Prepared, plan sandboxPlan, bwrapArgv []string) error {
 	}
 
 	inner := bwrapArgv
+	var helper []string // netsetup flags, when bunny must run between pasta and bwrap
+	if plan.pinned() {
+		// pasta closes inherited descriptors, so pinned sources are opened
+		// by the helper it starts.
+		helper = append(helper, "--pin="+plan.pin) // the marker itself starts with --
+	}
 	if plan.pasta.egressSet {
 		// Resolve nft here, in the trusted parent, and pass the absolute path
 		// to netsetup: the re-exec runs inside pasta and must not resolve a
@@ -249,11 +255,15 @@ func execUnderPasta(p *Prepared, plan sandboxPlan, bwrapArgv []string) error {
 		if err := fsutil.WriteFile(rulesPath, []byte(ruleset), 0o644); err != nil {
 			return fmt.Errorf("write sandbox egress ruleset: %w", err)
 		}
+		helper = append(helper, "--rules", rulesPath, "--nft", nftPath)
+	}
+	if len(helper) > 0 {
 		self, err := os.Executable()
 		if err != nil {
 			return fmt.Errorf("resolve bunny executable for netsetup: %w", err)
 		}
-		inner = append([]string{self, "netsetup", "--rules", rulesPath, "--nft", nftPath, "--"}, bwrapArgv...)
+		inner = append(append([]string{self, "netsetup"}, helper...), "--")
+		inner = append(inner, bwrapArgv...)
 	}
 
 	argv := append([]string{pastaPath}, args...)
@@ -271,7 +281,7 @@ func execUnderPasta(p *Prepared, plan sandboxPlan, bwrapArgv []string) error {
 // command line. Run by the hidden `bunny netsetup` command. nftPath is
 // resolved by the trusted parent and passed in so this re-exec never resolves
 // a helper through a package-influenced PATH.
-func ApplyNetsetup(rulesPath, nftPath string, argv []string) error {
+func ApplyNetsetup(rulesPath, nftPath, pin string, argv []string) error {
 	// kong's passthrough hands the explicit "--" separator through verbatim.
 	if len(argv) > 0 && argv[0] == "--" {
 		argv = argv[1:]
@@ -279,18 +289,24 @@ func ApplyNetsetup(rulesPath, nftPath string, argv []string) error {
 	if len(argv) == 0 {
 		return fmt.Errorf("netsetup: no command to exec")
 	}
-	if nftPath == "" {
-		var err error
-		if nftPath, err = FindNft(); err != nil {
-			return err
+	if rulesPath != "" {
+		if nftPath == "" {
+			var err error
+			if nftPath, err = FindNft(); err != nil {
+				return err
+			}
 		}
+		out, err := exec.Command(nftPath, "-f", rulesPath).CombinedOutput()
+		if err != nil {
+			// Keep the ruleset on failure: it is the only copy, and the launch
+			// aborts here with an nft error that means little without it.
+			return fmt.Errorf("install egress ruleset %s: %w\n%s", rulesPath, err, strings.TrimSpace(string(out)))
+		}
+		_ = os.Remove(rulesPath)
 	}
-	out, err := exec.Command(nftPath, "-f", rulesPath).CombinedOutput()
+	argv, _, err := pinSources(argv, pin)
 	if err != nil {
-		// Keep the ruleset on failure: it is the only copy, and the launch
-		// aborts here with an nft error that means little without it.
-		return fmt.Errorf("install egress ruleset %s: %w\n%s", rulesPath, err, strings.TrimSpace(string(out)))
+		return err
 	}
-	_ = os.Remove(rulesPath)
 	return syscall.Exec(argv[0], argv, os.Environ())
 }

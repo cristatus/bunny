@@ -416,3 +416,45 @@ func TestPersistCannotUnmaskHiddenDescendant(t *testing.T) {
 		})
 	}
 }
+
+// Pinned home and persist sources are opened by whichever process starts
+// bwrap: the netsetup helper under pasta (with and without an egress
+// ruleset) and the D-Bus supervisor, not only bunny itself.
+func TestEphemeralHomeThroughEveryLaunchRoute(t *testing.T) {
+	have(t, "bwrap")
+	routes := map[string]string{
+		"pasta":        "      net:\n        mode: private\n",
+		"pasta-egress": "      net:\n        mode: private\n        egress:\n          - 10.0.0.0/8:443\n",
+		"dbus-proxy":   "      boundary: hardened\n      features:\n        dbus: true\n      net:\n        mode: host\n",
+	}
+	for name, extra := range routes {
+		t.Run(name, func(t *testing.T) {
+			if name != "dbus-proxy" {
+				have(t, "pasta")
+			} else {
+				have(t, "xdg-dbus-proxy")
+				if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+					t.Skip("no session bus")
+				}
+			}
+			if name == "pasta-egress" {
+				have(t, "nft")
+			}
+			home := t.TempDir()
+			seed := `mkdir -p "$HOME/keep" && echo seed > "$HOME/keep/log" && echo cfg > "$HOME/cfg"`
+			if out, code := probeIn(t, home, "sandbox:\n  packages:\n    probe:\n      home: isolated\n"+extra, seed); code != 0 {
+				t.Fatalf("seed launch failed (%d):\n%s", code, out)
+			}
+			cfg := "sandbox:\n  packages:\n    probe:\n      home: ephemeral\n      persist: [keep]\n" + extra
+			run := `echo "cfg: $(cat "$HOME/cfg")"; echo run >> "$HOME/keep/log"; echo junk > "$HOME/junk"`
+			if out, code := probeIn(t, home, cfg, run); code != 0 || !strings.Contains(out, "cfg: cfg") {
+				t.Fatalf("ephemeral launch failed (%d):\n%s", code, out)
+			}
+			check := `echo "log: $(tr '\n' , < "$HOME/keep/log") junk: $(test -e "$HOME/junk" && echo LEAK || echo gone)"`
+			out, code := probeIn(t, home, cfg, check)
+			if code != 0 || !strings.Contains(out, "log: seed,run,") || !strings.Contains(out, "junk: gone") {
+				t.Errorf("seed, persist and discard must hold on this route (%d):\n%s", code, out)
+			}
+		})
+	}
+}

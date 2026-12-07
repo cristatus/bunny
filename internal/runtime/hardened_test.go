@@ -101,14 +101,18 @@ func TestHardenedEphemeralHomeOverlaysAfterDataBind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dataBindAt := indexSequence(plan.args, []string{"--bind", dataDir, dataDir})
-	overlayAt := indexSequence(plan.args, []string{"--overlay-src", home, "--tmp-overlay", home})
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "memory"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	args := pinnedArgs(t, plan)
+	dataBindAt := indexSequence(args, []string{"--bind", dataDir, dataDir})
+	overlayAt := indexSequence(args, []string{"--overlay-src", home, "--tmp-overlay", home})
 	if dataBindAt < 0 || overlayAt < 0 || overlayAt < dataBindAt {
-		t.Fatalf("ephemeral overlay must be layered after the data bind: %v", plan.args)
+		t.Fatalf("ephemeral overlay must be layered after the data bind: %v", args)
 	}
 	persistPath := filepath.Join(home, ".claude", "memory")
-	if indexSequence(plan.args, []string{"--bind", persistPath, persistPath}) < 0 {
-		t.Errorf("hardened ephemeral persist bind missing: %v", plan.args)
+	if indexSequence(args, []string{"--bind", persistPath, persistPath}) < 0 {
+		t.Errorf("hardened ephemeral persist bind missing: %v", args)
 	}
 }
 

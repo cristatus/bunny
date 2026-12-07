@@ -48,7 +48,7 @@ type CLI struct {
 	Init       InitCmd       `cmd:"" help:"Print shell setup snippet"`
 	Completion CompletionCmd `cmd:"" help:"Print shell completion script (bash, zsh, or fish)"`
 
-	Netsetup NetsetupCmd `cmd:"" hidden:"" help:"Install a sandbox egress ruleset inside its network namespace, then exec"`
+	Netsetup NetsetupCmd `cmd:"" hidden:"" help:"Prepare a sandbox inside its network namespace, then exec"`
 
 	CompleteIds          CompleteIDsCmd          `cmd:"" hidden:"" help:"List package IDs for shell completion"`
 	CompleteTags         CompleteTagsCmd         `cmd:"" hidden:"" help:"List catalog tags for shell completion"`

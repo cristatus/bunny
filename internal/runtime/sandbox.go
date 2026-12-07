@@ -77,6 +77,7 @@ type sandboxContext struct {
 
 type sandboxPlan struct {
 	args       []string // bwrap mounts, namespaces, and env operations
+	pin        string   // marker for sources opened just before bwrap starts (pin.go)
 	tail       []string // --chdir, --, binary, argv
 	env        []string
 	needsLayer bool
@@ -867,6 +868,7 @@ func buildSandboxPlan(p *Prepared, policy *PackageSandbox, cwd, hostHome string,
 		forcedDBus:   net.forcedDBus,
 		launch:       newLaunchState(p.Manifest.ID),
 		cwd:          cwd,
+		pin:          newPinMarker(),
 	}
 	if net.createsNS() {
 		plan.pasta = &pastaSpec{
@@ -889,7 +891,7 @@ func buildSandboxPlan(p *Prepared, policy *PackageSandbox, cwd, hostHome string,
 	plan.env = sandboxEnv(p.Env, overrides, disabled, newEnvFilter(policy.Env, p.Injected))
 
 	args := []string{"--dev-bind", "/", "/", "--die-with-parent"}
-	args = append(args, ephemeralOverlayArgs(policy, isolatedHome)...)
+	args = append(args, ephemeralOverlayArgs(policy, isolatedHome, plan.pin)...)
 	args = append(args, cleanHomeArgs(policy, isolatedHome)...)
 	if net.unsharesNet() {
 		args = append(args, "--unshare-net")
@@ -909,7 +911,7 @@ func buildSandboxPlan(p *Prepared, policy *PackageSandbox, cwd, hostHome string,
 		return sandboxPlan{}, err
 	}
 	args = append(args, configArgs...)
-	persistArgs, err := ephemeralPersistArgs(policy, isolatedHome)
+	persistArgs, err := ephemeralPersistArgs(policy, isolatedHome, plan.pin)
 	if err != nil {
 		return sandboxPlan{}, err
 	}
@@ -1275,7 +1277,11 @@ func execPackageSandboxed(p *Prepared, cfg *config.Config, profileOverride strin
 		return execUnderPasta(p, plan, argv)
 	}
 	if plan.proxy != nil {
-		return runSupervised(plan.proxy, argv, trustedHelperEnv())
+		return runSupervised(plan.proxy, argv, plan.pin, trustedHelperEnv())
+	}
+	argv, _, err = pinSources(argv, plan.pin)
+	if err != nil {
+		return err
 	}
 	return syscall.Exec(bwrapPath, argv, trustedHelperEnv())
 }
@@ -1392,10 +1398,10 @@ func readOnlyConfigArgs(configFile string, writable []string, strict bool) (args
 
 // checkIsolatedHome refuses an isolated home that is not a plain directory.
 // The package owns {data}, so an earlier launch can replace {data}/home with a
-// symlink to the host home. bwrap resolves --overlay-src and --bind sources on
-// the host, so an ephemeral home would then be seeded from the real home, and
-// a persist entry would resolve inside it and pass the containment check. A
-// home that does not exist yet is fine: ensureIsolatedHome creates it.
+// symlink to the host home. Checked while planning for a clear early error;
+// the exec path opens the home again when bwrap starts (pin.go), which is what
+// holds against a running instance swapping it in between. A home that does
+// not exist yet is fine: ensureIsolatedHome creates it.
 func checkIsolatedHome(home string) error {
 	if home == "" {
 		return nil

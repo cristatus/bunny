@@ -120,7 +120,7 @@ func (s *dbusProxySpec) proxyArgs() []string {
 // readiness byte, launches the sandbox (argv[0] is the bwrap path), forwards
 // signals, and terminates the proxy on every exit path, exiting with the
 // sandbox's status.
-func runSupervised(spec *dbusProxySpec, argv, env []string) error {
+func runSupervised(spec *dbusProxySpec, argv []string, pin string, env []string) error {
 	proxyPath, err := FindXDGDBusProxy()
 	if err != nil {
 		return err
@@ -167,10 +167,19 @@ func runSupervised(spec *dbusProxySpec, argv, env []string) error {
 		_ = ready.SetReadDeadline(time.Time{})
 	}
 
+	// Inherited under their own numbers, as the context memfd is, not as
+	// ExtraFiles, which would renumber from 3 over it.
+	argv, pinned, err := pinSources(argv, pin)
+	if err != nil {
+		stopProxy()
+		return err
+	}
 	child := exec.Command(argv[0], argv[1:]...)
 	child.Env = env
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := child.Start(); err != nil {
+	err = child.Start()
+	closeFDs(pinned) // the child holds its own copies
+	if err != nil {
 		stopProxy()
 		return fmt.Errorf("start sandbox: %w", err)
 	}

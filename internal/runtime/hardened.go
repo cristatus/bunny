@@ -100,7 +100,7 @@ func buildHardenedPlan(p *Prepared, policy *PackageSandbox, plan sandboxPlan, ne
 	// reads see the seed, writes land in a discardable tmpfs upper. A clean
 	// home instead replaces it outright with an empty tmpfs, no seed at all.
 	// Both are layered after the data bind so they win for that specific path.
-	args = append(args, ephemeralOverlayArgs(policy, env.isolatedHome)...)
+	args = append(args, ephemeralOverlayArgs(policy, env.isolatedHome, plan.pin)...)
 	args = append(args, cleanHomeArgs(policy, env.isolatedHome)...)
 
 	// Automatic read-only grants derive from the prepared package, its
@@ -161,7 +161,7 @@ func buildHardenedPlan(p *Prepared, policy *PackageSandbox, plan sandboxPlan, ne
 	if plan.pasta != nil {
 		args = append(args, "--ro-bind", plan.pasta.resolvPath, resolvConfBindTarget())
 	}
-	persistArgs, err := ephemeralPersistArgs(policy, env.isolatedHome)
+	persistArgs, err := ephemeralPersistArgs(policy, env.isolatedHome, plan.pin)
 	if err != nil {
 		return sandboxPlan{}, err
 	}

@@ -302,10 +302,11 @@ func TestSandboxArgsEphemeralHomeOverlaysAndPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := finalized(t, &PackageSandbox{Home: "ephemeral", Persist: []string{".claude/memory"}})
-	args, err := sandboxArgs(p, policy, "/work", t.TempDir())
+	plan, err := buildSandboxPlan(p, policy, "/work", t.TempDir(), sandboxContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	args := pinnedArgs(t, plan)
 	if indexSequence(args, []string{"--overlay-src", home, "--tmp-overlay", home}) < 0 {
 		t.Errorf("ephemeral home missing overlay mount: %v", args)
 	}
@@ -357,10 +358,11 @@ func TestPersistPathPreservesExistingFileType(t *testing.T) {
 		Env:      []string{"XDG_RUNTIME_DIR=" + t.TempDir()},
 	}
 	policy := finalized(t, &PackageSandbox{Home: "ephemeral", Persist: []string{".claude/memory.md"}})
-	args, err := sandboxArgs(p, policy, "/work", t.TempDir())
+	plan, err := buildSandboxPlan(p, policy, "/work", t.TempDir(), sandboxContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	args := pinnedArgs(t, plan)
 	if indexSequence(args, []string{"--bind", memory, memory}) < 0 {
 		t.Errorf("persisted file missing bind-through: %v", args)
 	}
