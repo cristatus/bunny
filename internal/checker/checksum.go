@@ -79,20 +79,30 @@ func ParseChecksumPattern(content, pattern string) (string, string, error) {
 	if len(m) < 2 {
 		return "", "", fmt.Errorf("hash-pattern did not match with a capture group")
 	}
+	hash, algorithm, err := normalizeDigest(m[1])
+	if err != nil {
+		return "", "", fmt.Errorf("hash-pattern captured %w", err)
+	}
+	return hash, algorithm, nil
+}
+
+// normalizeDigest turns a SHA-256 or SHA-512 digest in hex or base64 into the
+// lowercase hex bunny stores, naming its algorithm.
+func normalizeDigest(s string) (string, string, error) {
 	// Electron update feeds encode the digest in base64 rather than hex, so
 	// try that first: base64 is case-sensitive and the lowercasing below
 	// would destroy it.
-	if hash, algorithm, ok := decodeBase64Digest(m[1]); ok {
+	if hash, algorithm, ok := decodeBase64Digest(s); ok {
 		return hash, algorithm, nil
 	}
-	hash := strings.ToLower(m[1])
+	hash := strings.ToLower(s)
 	switch {
 	case IsValidSHA256(hash):
 		return hash, "sha256", nil
 	case IsValidSHA512(hash):
 		return hash, "sha512", nil
 	default:
-		return "", "", fmt.Errorf("hash-pattern captured an invalid SHA-256/SHA-512 digest")
+		return "", "", fmt.Errorf("an invalid SHA-256/SHA-512 digest")
 	}
 }
 
@@ -166,6 +176,17 @@ func fetchRangedSize(ctx context.Context, url string) (int64, error) {
 // ParseChecksumFile extracts a hash for targetFile from common checksum-file
 // formats: bare hash; `<hash> <file>`; or `<hash> *<file>` (BSD).
 func ParseChecksumFile(content, targetFile, algorithm string, validator func(string) bool) (string, string, error) {
+	return parseChecksumFile(content, targetFile, algorithm, validator, true)
+}
+
+// parseChecksumList is ParseChecksumFile for a release-wide list (SHA256SUMS,
+// checksums.txt): the target must be named, since a list's one line describes
+// some other artifact when the target is missing from it.
+func parseChecksumList(content, targetFile, algorithm string, validator func(string) bool) (string, string, error) {
+	return parseChecksumFile(content, targetFile, algorithm, validator, false)
+}
+
+func parseChecksumFile(content, targetFile, algorithm string, validator func(string) bool, lastResort bool) (string, string, error) {
 	content = strings.TrimSpace(content)
 	lines := strings.Split(content, "\n")
 	validate := func(h string) (bool, string) {
@@ -200,6 +221,9 @@ func ParseChecksumFile(content, targetFile, algorithm string, validator func(str
 				return strings.ToLower(hash), algo, nil
 			}
 		}
+	}
+	if !lastResort {
+		return "", "", fmt.Errorf("checksum list does not name %q", targetFile)
 	}
 	// Last resort, for a per-file checksum that names the file differently:
 	// its one hash. A file listing several has an entry per artifact, and

@@ -62,11 +62,17 @@ func (j *JSON) Check(ctx context.Context, cfg *manifest.UpdateConfig, currentVer
 		}
 	}
 	if cfg.TagPattern != "" {
-		if re, err := regexp.Compile(cfg.TagPattern); err == nil {
-			if m := re.FindStringSubmatch(version); len(m) >= 2 {
-				version = m[1]
-			}
+		re, err := regexp.Compile(cfg.TagPattern)
+		if err != nil {
+			return nil, fmt.Errorf("invalid tag-pattern: %w", err)
 		}
+		m := re.FindStringSubmatch(version)
+		if len(m) < 2 {
+			// The raw value (a whole URL, say) would compare as a version
+			// and silently stop updates.
+			return nil, fmt.Errorf("tag-pattern %q does not match %q", cfg.TagPattern, version)
+		}
+		version = m[1]
 	}
 	log.Debug("JSON version", "version", version, "tag", tag)
 
@@ -90,12 +96,10 @@ func (j *JSON) Check(ctx context.Context, cfg *manifest.UpdateConfig, currentVer
 			q := strings.ReplaceAll(cfg.HashQuery, "{tag}", tag)
 			q = strings.ReplaceAll(q, "{version}", version)
 			if h, err := extractPath(data, q); err == nil && h != "" {
-				r.Hash = h
-				switch len(h) {
-				case 64:
-					r.HashAlgorithm = "sha256"
-				case 128:
-					r.HashAlgorithm = "sha512"
+				if hash, algo, err := normalizeDigest(h); err == nil {
+					r.Hash, r.HashAlgorithm = hash, algo
+				} else {
+					log.Debug("hash-query value is not a digest", "value", h, "error", err)
 				}
 			}
 		}

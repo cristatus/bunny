@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/log"
@@ -59,16 +60,19 @@ func (g *GitHub) Check(ctx context.Context, cfg *manifest.UpdateConfig, currentV
 
 	r := &Result{LatestVersion: version, HasUpdate: verparse.Compare(version, currentVersion) > 0}
 
+	var assetsErr error
 	if assets == nil {
-		assets, err = g.fetchAssets(ctx, cfg.Repo, tag)
-		if err != nil {
-			return r, nil
+		// url-template and hash-url need no assets, so a failed listing only
+		// costs the asset match.
+		if assets, assetsErr = g.fetchAssets(ctx, cfg.Repo, tag); assetsErr != nil {
+			log.Debug("GitHub assets unavailable", "tag", tag, "error", assetsErr)
 		}
 	}
 	asset := g.findAsset(assets, cfg.Asset, version)
 
-	// Search older releases when latest doesn't have the asset we want.
-	if asset == nil && cfg.TagPattern != "" && cfg.Asset != "" {
+	// Search older releases when latest doesn't have the asset we want; not
+	// when the listing failed, which says nothing about latest's assets.
+	if asset == nil && assetsErr == nil && cfg.TagPattern != "" && cfg.Asset != "" {
 		if altTag, altAssets := g.searchReleases(ctx, cfg.Repo, cfg.TagPattern, cfg.Asset); altTag != "" {
 			tag = altTag
 			version = g.extractVersion(tag, cfg.TagPattern)
@@ -230,16 +234,14 @@ func (g *GitHub) findAsset(assets []ghAsset, pattern, version string) *ghAsset {
 }
 
 func (g *GitHub) findChecksum(ctx context.Context, filename string, assets []ghAsset) (string, string) {
-	candidates := []string{
-		filename + ".sha256", filename + ".sha256sum",
-		"SHA256SUMS", "sha256sums.txt", "checksums.txt",
-	}
+	perFile := []string{filename + ".sha256", filename + ".sha256sum"}
+	candidates := append(slices.Clone(perFile), "SHA256SUMS", "sha256sums.txt", "checksums.txt")
 	for _, name := range candidates {
 		for _, a := range assets {
 			if a.Filename != name {
 				continue
 			}
-			if hash, err := fetchChecksumLine(ctx, a.URL, filename); err == nil {
+			if hash, err := fetchChecksumLine(ctx, a.URL, filename, slices.Contains(perFile, name)); err == nil {
 				return hash, "sha256"
 			}
 		}
@@ -270,8 +272,11 @@ func (g *GitHub) searchReleases(ctx context.Context, repo, tagPattern, assetPatt
 		if len(m) < 2 {
 			continue
 		}
-		tag := m[1]
-		if seen[tag] || !patternRe.MatchString(tag) {
+		tag, err := url.PathUnescape(m[1]) // GitHub escapes + as %2B in hrefs
+		if err != nil {
+			continue
+		}
+		if seen[tag] || !patternRe.MatchString(tag) || prereleaseTag(patternRe, tag) {
 			continue
 		}
 		seen[tag] = true
@@ -288,6 +293,18 @@ func (g *GitHub) searchReleases(ctx context.Context, repo, tagPattern, assetPatt
 	return "", nil
 }
 
+// prereleaseSuffix is a pre-release marker right after the version.
+var prereleaseSuffix = regexp.MustCompile(`(?i)^[-+._]?(alpha|beta|rc|pre|preview|nightly|snapshot|dev|canary|next|ea)([0-9.]|\b)`)
+
+// prereleaseTag reports a tag whose pattern match stops right before a
+// pre-release marker. The releases page lists pre-releases too, and a loose
+// pattern such as v([0-9.]+) would read v0.171.2-pre as the stable 0.171.2;
+// /releases/latest never returns one, so only the search needs this.
+func prereleaseTag(re *regexp.Regexp, tag string) bool {
+	loc := re.FindStringIndex(tag)
+	return loc != nil && prereleaseSuffix.MatchString(tag[loc[1]:])
+}
+
 func tagFromURL(s string) (string, error) {
 	u, err := url.Parse(s)
 	if err != nil {
@@ -300,7 +317,7 @@ func tagFromURL(s string) (string, error) {
 	return url.PathUnescape(strings.Join(parts[4:], "/"))
 }
 
-func fetchChecksumLine(ctx context.Context, url, target string) (string, error) {
+func fetchChecksumLine(ctx context.Context, url, target string, perFile bool) (string, error) {
 	resp, err := doRequest(ctx, http.MethodGet, url)
 	if err != nil {
 		return "", err
@@ -313,6 +330,10 @@ func fetchChecksumLine(ctx context.Context, url, target string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	hash, _, err := ParseChecksumFile(string(body), target, "sha256", IsValidSHA256)
+	parse := parseChecksumList
+	if perFile {
+		parse = ParseChecksumFile
+	}
+	hash, _, err := parse(string(body), target, "sha256", IsValidSHA256)
 	return hash, err
 }

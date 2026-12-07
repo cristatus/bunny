@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -98,4 +99,23 @@ func (l latestRedirect) RoundTrip(r *http.Request) (*http.Response, error) {
 		}, nil
 	}
 	return l.pages.RoundTrip(r)
+}
+
+func TestPrereleaseTag(t *testing.T) {
+	re := regexp.MustCompile(`v([0-9.]+)`)
+	for tag, want := range map[string]bool{"v0.171.2-pre": true, "v1.2.0-rc1": true, "v1.2.0": false, "v1.2.0-linux": false} {
+		if got := prereleaseTag(re, tag); got != want {
+			t.Errorf("prereleaseTag(%q) = %v, want %v", tag, got, want)
+		}
+	}
+}
+
+func TestChecksumListMustNameTheTarget(t *testing.T) {
+	h := strings.Repeat("a", 64)
+	if _, _, err := parseChecksumList(h+"  foo-src.tar.gz\n", "foo-linux.tar.gz", "sha256", IsValidSHA256); err == nil {
+		t.Error("a list naming only another file must not yield its hash")
+	}
+	if got, _, err := ParseChecksumFile(h+"  renamed.tar.gz\n", "foo-linux.tar.gz", "sha256", IsValidSHA256); err != nil || got != h {
+		t.Errorf("a per-file checksum keeps its last resort: %q, %v", got, err)
+	}
 }

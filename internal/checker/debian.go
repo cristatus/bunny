@@ -88,10 +88,12 @@ func (d *Debian) fetchPackage(ctx context.Context, url, pkgName string, gz bool)
 			return nil, err
 		}
 		defer gr.Close()
-		r = io.LimitReader(gr, maxPackagesIndex)
-	} else {
-		r = io.LimitReader(resp.Body, maxPackagesIndex)
+		r = gr
 	}
+	// One byte past the cap, so an index cut short is told apart from one
+	// that ends exactly there.
+	limited := &io.LimitedReader{R: r, N: maxPackagesIndex + 1}
+	r = limited
 
 	var best, cur *debPkg
 	scanner := bufio.NewScanner(r)
@@ -138,6 +140,9 @@ func (d *Debian) fetchPackage(ctx context.Context, url, pkgName string, gz bool)
 	// part of the index is a wrong answer, not a partial one.
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read Packages index: %w", err)
+	}
+	if limited.N == 0 {
+		return nil, fmt.Errorf("read Packages index: larger than %d bytes", maxPackagesIndex)
 	}
 	if best == nil {
 		return nil, fmt.Errorf("package %q not found", pkgName)
