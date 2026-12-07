@@ -110,7 +110,7 @@ func strayBinaryCheck(p *paths.Paths) Result {
 		return Result{Name: name, Detail: "cannot determine the running binary: " + err.Error(), Severity: Warn}
 	}
 	dir := filepath.Dir(exe)
-	if dir == p.Bin() {
+	if dir == p.Bin() || dir == resolveDir(p.Bin()) {
 		return Result{Name: name, Detail: tilde(exe), Severity: OK}
 	}
 	root := filepath.Dir(dir)
@@ -570,4 +570,14 @@ func LinksCheck(p *paths.Paths, s LinksState, links map[string]string) []Result 
 			Fix:    "reinstall the package with bunny install --force"}}
 	}
 	return []Result{{Name: name, Severity: OK, Detail: fmt.Sprintf("%d configured link(s) in place", len(links))}}
+}
+
+// resolveDir resolves symlinks in path, which os.Executable has already done
+// for the running binary (/home -> /var/home, a linked ~/.bunny), or returns
+// path unchanged when it cannot.
+func resolveDir(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
 }

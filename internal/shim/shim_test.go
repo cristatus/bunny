@@ -354,3 +354,31 @@ func TestResolverRejectsInvalidPackagePin(t *testing.T) {
 		t.Fatalf("invalid pin silently selected a provider: %v", err)
 	}
 }
+
+// /home -> /var/home: a shim naming the root's binary by its real path is
+// still owned when the bin dir is reached through the link.
+func TestShimsStayOwnedThroughSymlinkedRoot(t *testing.T) {
+	realRoot := t.TempDir()
+	realBin := filepath.Join(realRoot, "bin")
+	if err := os.MkdirAll(realBin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(realBin, ReservedName)
+	if err := os.WriteFile(installed, []byte("installed"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	linkedRoot := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(realRoot, linkedRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(installed, filepath.Join(realBin, "node")); err != nil {
+		t.Fatal(err)
+	}
+	running := filepath.Join(t.TempDir(), ReservedName)
+	if err := os.WriteFile(running, []byte("freshly built"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(filepath.Join(linkedRoot, "bin"), []string{"node"}, running); err != nil {
+		t.Fatalf("a shim reached through a symlinked root is bunny's: %v", err)
+	}
+}

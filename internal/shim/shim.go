@@ -129,6 +129,11 @@ func ownedTarget(path, bunnyPath string) (string, error) {
 		if bunnyResolved, err := filepath.EvalSymlinks(bunnyPath); err == nil && resolved == bunnyResolved {
 			return target, nil
 		}
+		// This root's own binary reached through a symlinked root (/home ->
+		// /var/home), which the string comparison above cannot see.
+		if rootBunny, err := filepath.EvalSymlinks(filepath.Join(binDir, ReservedName)); err == nil && resolved == rootBunny {
+			return target, nil
+		}
 		return "", notOwnedErr(path, "points to "+resolved)
 	}
 	if filepath.Base(target) == ReservedName {

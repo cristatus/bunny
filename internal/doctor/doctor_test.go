@@ -501,3 +501,26 @@ func TestLinksCheck(t *testing.T) {
 		t.Errorf("no links configured: %v, want no row", got)
 	}
 }
+
+// os.Executable resolves symlinks; a root reached through one (/home ->
+// /var/home) is still the active root.
+func TestStrayBinaryCheckThroughSymlinkedRootIsOK(t *testing.T) {
+	realRoot := t.TempDir()
+	real := paths.At(realRoot)
+	for _, dir := range []string{real.Bin(), real.State()} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(real.StateFile(), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(t.TempDir(), "root")
+	if err := os.Symlink(realRoot, linked); err != nil {
+		t.Fatal(err)
+	}
+	withExecutable(t, real.BunnyBinary())
+	if r := strayBinaryCheck(paths.At(linked)); r.Severity != OK {
+		t.Errorf("the active root reached through a symlink must not warn, got %+v", r)
+	}
+}
