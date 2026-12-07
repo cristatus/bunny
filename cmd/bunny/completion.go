@@ -130,6 +130,9 @@ func (a *App) completionProfiles() []string {
 // yields no completions rather than an error, same as the other completion
 // helpers.
 func (a *App) completionBinaries(id string) []string {
+	if !a.State.IsInstalled(id) {
+		return nil // loadInstalledManifest would fall back to the catalog
+	}
 	m, err := a.loadInstalledManifest(id)
 	if err != nil {
 		return nil

@@ -218,7 +218,8 @@ func (c *UninstallCmd) Run(a *App) error {
 				}
 				continue
 			}
-			capability := ""
+			// State records the capability too, for when the manifest is gone.
+			capability := a.State.Packages[id].Provides
 			if m, err := a.loadInstalledManifest(id); err == nil {
 				capability = m.Provides
 				if m.Provides == "jdk" || m.Toolchains != "" {

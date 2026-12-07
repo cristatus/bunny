@@ -176,6 +176,39 @@ func TestReshimPrunesWhenToolGone(t *testing.T) {
 	}
 }
 
+// A global command a package has since claimed (npm's pnpm, then the pnpm
+// package) leaves the registry, but the shim now serves the package.
+func TestReshimKeepsShimOfCommandAPackageOwns(t *testing.T) {
+	root := t.TempDir()
+	a := &App{Paths: paths.At(root), State: state.Empty()}
+	a.State.SetInstalled("node-24", "24.0.0", "node", "")
+	m := &manifest.Manifest{ID: "node-24", Name: "Node", Version: "24.0.0", Provides: "node",
+		Sources:    []manifest.Source{{URL: "https://example.com/x", SHA256: strings.Repeat("a", 64)}},
+		Bin:        []manifest.Binary{{Name: "node", Path: "{app}/bin/node"}},
+		GlobalBins: []string{"{data}/npm-global/bin"}}
+	cacheManifest(t, a.Paths.ManifestFile("node-24"), m)
+	os.MkdirAll(a.Paths.Bin(), 0755)
+	os.WriteFile(a.Paths.BunnyBinary(), []byte("#!/bin/sh\n"), 0755)
+
+	a.State.SetGlobalCommand("pnpm", "node")
+	a.State.SetInstalled("pnpm", "10.0.0", "", "")
+	cacheManifest(t, a.Paths.ManifestFile("pnpm"), &manifest.Manifest{ID: "pnpm", Name: "pnpm", Version: "10.0.0",
+		Sources: []manifest.Source{{URL: "https://example.com/p", SHA256: strings.Repeat("b", 64)}},
+		Bin:     []manifest.Binary{{Name: "pnpm", Path: "{app}/pnpm"}}})
+	a.State.SetCommand("pnpm", "pnpm")
+	os.Symlink(a.Paths.BunnyBinary(), a.Paths.Shim("pnpm"))
+
+	if _, _, err := a.reshimCapabilities(""); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.State.GlobalCommandCapability("pnpm"); ok {
+		t.Error("pnpm should leave the global registry")
+	}
+	if _, err := os.Lstat(a.Paths.Shim("pnpm")); err != nil {
+		t.Errorf("the pnpm package's shim must stay: %v", err)
+	}
+}
+
 func TestReshimNeverReplacesBunnyExecutable(t *testing.T) {
 	root := t.TempDir()
 	a := &App{Paths: paths.At(root), State: state.Empty()}

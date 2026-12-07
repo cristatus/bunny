@@ -756,7 +756,10 @@ func (a *App) reshimCapabilities(capability string) (added, removed []string, er
 	if err := shim.Install(a.Paths.Bin(), addNames, bunnyPath); err != nil {
 		return nil, nil, fmt.Errorf("install global shims: %w", err)
 	}
-	if err := shim.Remove(a.Paths.Bin(), remove, bunnyPath); err != nil {
+	// A protected name leaves the global registry, but its shim now serves the
+	// package that owns the command, so the file stays.
+	stale := slices.DeleteFunc(slices.Clone(remove), func(name string) bool { return protected[name] })
+	if err := shim.Remove(a.Paths.Bin(), stale, bunnyPath); err != nil {
 		rollbackErr := restoreGlobalShims(a.Paths.Bin(), addNames, sortedKeys(current), bunnyPath)
 		return nil, nil, errors.Join(fmt.Errorf("remove stale global shims: %w", err), rollbackErr)
 	}

@@ -27,7 +27,9 @@ import (
 // Args is passthrough: once kong starts consuming it, an unrecognized flag
 // reaches the binary untouched instead of erroring, no "--" required. A tool
 // flag that happens to share a name with one of bunny's own (-c,
-// --sandbox-profile, --sandbox, --explain) is still claimed by bunny,
+// --sandbox-profile, --sandbox, --explain, and the global -v/--version,
+// -h/--help, -l) is still claimed by bunny, and a short cluster such as
+// -cp parses as -c p,
 // though — passthrough only rescues names bunny does not define — so an
 // explicit "--" is the escape for that case, same as any other CLI wrapper.
 // Kong keeps that "--" in Args literally rather than consuming it, so it is
@@ -39,7 +41,7 @@ type RunCmd struct {
 	NoSandbox      bool     `help:"Skip the configured sandbox policy for this launch"`
 	SandboxProfile string   `help:"Override the configured sandbox profile for this launch (implies --sandbox)"`
 	Explain        bool     `help:"Print what this launch would do without launching"`
-	Args           []string `arg:"" optional:"" passthrough:"" help:"Arguments passed through to the binary"`
+	Args           []string `arg:"" optional:"" passthrough:"" help:"Arguments passed through to the binary; put -- before them when one starts with -"`
 }
 
 func (c *RunCmd) Run(a *App) error {
