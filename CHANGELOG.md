@@ -49,6 +49,8 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- zsh: `bunny init` registers bunny's completions itself instead of re-running
+  `compinit`, which rebuilt `~/.zcompdump` twice on every shell start.
 - Sandbox: a package's own `XDG_RUNTIME_DIR` no longer moves the session bus
   mask or socket binds, `prepare:` steps run in their own session, and the
   ephemeral home and `persist` entries are opened when bwrap starts, so a

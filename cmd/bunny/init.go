@@ -42,22 +42,45 @@ end
 			fishManGuard(p)
 	case "zsh":
 		// Add bunny's completions dir to fpath. If compinit already ran (say
-		// oh-my-zsh ran it before this snippet), re-run it so it scans the new
-		// dir and loads every package's completion there, not just bunny's,
-		// honoring each file's #compdef tag.
-		// An if, not `(( … )) && …`: that form leaves status 1 when compinit
-		// has not run, and a prompt showing $? then reports an error on every
-		// new shell.
-		// Through a variable: zsh keeps a quoted word's quotes inside the
+		// oh-my-zsh ran it before this snippet), register that dir's files the
+		// way compinit does, honoring each #compdef or #autoload tag. Re-running
+		// compinit instead would see an fpath that differs from the one its
+		// dump was written for and rebuild ~/.zcompdump on every shell start,
+		// twice: once in the rc's own compinit, once here.
+		// Through an argument: zsh keeps a quoted word's quotes inside the
 		// (Ie) subscript, so a path that needs quoting never matched, and
-		// each re-source prepended it again.
+		// each re-source prepended it again. The function ends with return 0
+		// so a prompt showing $? reports no error when compinit has not run.
 		return posixGuards(p) +
-			fmt.Sprintf("_bunny_fpath=%s\n(( ${fpath[(Ie)$_bunny_fpath]} )) || fpath=($_bunny_fpath $fpath)\nunset _bunny_fpath\n", shellWord(p.ZshCompletions())) +
-			"if (( $+functions[compdef] )); then autoload -Uz compinit && compinit -i; fi\n"
+			fmt.Sprintf("() {\n%s} %s\n", zshCompletionsBody, shellWord(p.ZshCompletions()))
 	default:
 		return posixGuards(p)
 	}
 }
+
+// zshCompletionsBody is the anonymous function the zsh snippet runs with
+// bunny's completions dir as $1. The glob and the tag handling mirror
+// compinit's own scan of $fpath, except that bunny's definitions replace
+// existing ones, as they would if its dir had been on $fpath first.
+const zshCompletionsBody = `  emulate -L zsh -o extendedglob
+  (( ${fpath[(Ie)$1]} )) || fpath=($1 $fpath)
+  (( $+functions[compdef] )) || return 0
+  local f
+  local -a tag
+  for f in $1/^([^_]*|*[\;\|\&]*|*~|*.zwc)(N); do
+    IFS=$' \t' read -rA tag < $f
+    case $tag[1] in
+    ('#compdef')
+      if [[ $tag[2] = -[pPkK](n|) ]]; then
+        compdef ${tag[2]}a ${f:t} "${(@)tag[3,-1]}"
+      else
+        compdef -a ${f:t} "${(@)tag[2,-1]}"
+      fi ;;
+    ('#autoload') autoload -rUz "${(@)tag[2,-1]}" ${f:t} ;;
+    esac
+  done
+  return 0
+`
 
 // posixGuards is the bash/zsh-shared dedup-guarded PATH and XDG_DATA_DIRS
 // prepends, plus the $BUNNY_HOME re-export a custom root needs to resolve. The

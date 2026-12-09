@@ -35,13 +35,6 @@ func TestInitSnippetDedupGuards(t *testing.T) {
 	if !strings.Contains(zsh, "fpath=(") || !strings.Contains(zsh, p.ZshCompletions()) {
 		t.Error("zsh: missing fpath guard")
 	}
-	// Must also load completions when compinit already ran (e.g. oh-my-zsh runs
-	// compinit before this snippet) by re-running compinit — for every package's
-	// completion in the dir, not only rely on fpath-before-compinit.
-	if !strings.Contains(zsh, "$+functions[compdef]") || !strings.Contains(zsh, "compinit -i") {
-		t.Error("zsh: missing post-compinit reload (compinit -i)")
-	}
-
 	fish := initSnippet(p, "fish")
 	if !strings.Contains(fish, "contains -- "+bin+" $PATH") {
 		t.Error("fish: missing PATH guard")
@@ -182,5 +175,42 @@ func TestInitSnippetIsIdempotentInZsh(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(out)); got != "1 1" {
 		t.Errorf("fpath and PATH entries after sourcing twice = %q, want \"1 1\"", got)
+	}
+}
+
+// When compinit ran before the snippet, as oh-my-zsh does, the snippet has to
+// register every completion in bunny's dir itself, replacing an existing one
+// for the same command. Re-running compinit instead rebuilt the dump on every
+// shell start, since its $fpath no longer matched the one the dump recorded.
+func TestInitSnippetRegistersCompletionsAfterCompinit(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not installed")
+	}
+	p := paths.At(filepath.Join(t.TempDir(), `it's a dir`))
+	dir := p.ZshCompletions()
+	os.MkdirAll(dir, 0755)
+	os.WriteFile(filepath.Join(dir, "_foo"), []byte("#compdef foo foo2\n_message foo\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "_gitx"), []byte("#compdef git\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "_helper"), []byte("#autoload\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "_foo.zwc"), []byte("#compdef bogus\n"), 0644)
+	home := t.TempDir()
+	dump := filepath.Join(home, "dump")
+	script := "autoload -Uz compinit; compinit -d " + shellWord(dump) + "\n" +
+		"touch -t 200001010000 " + shellWord(dump) + "\n" +
+		initSnippet(p, "zsh") +
+		`rc=$?; print $rc $_comps[foo] $_comps[foo2] $_comps[git] ${+_comps[bogus]} ${+functions[_helper]}` +
+		"; [[ " + shellWord(dump) + " -nt " + shellWord(filepath.Join(home, ".")) + " ]] || print same"
+	cmd := exec.Command(zsh, "-f", "-c", script)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got, want := strings.TrimSpace(string(out)), "0 _foo _foo _gitx 0 1\nsame"; got != want {
+		t.Errorf("after compinit, snippet gave %q, want %q", got, want)
+	}
+	if strings.Contains(initSnippet(p, "zsh"), "compinit") {
+		t.Error("zsh: snippet must not re-run compinit")
 	}
 }
