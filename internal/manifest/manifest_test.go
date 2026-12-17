@@ -528,6 +528,40 @@ sources:
 	}
 }
 
+// Desktop ids become filenames that desktops match against Wayland app_ids
+// and X11 WM_CLASS, so reverse-DNS dotted ids must be accepted while empty
+// dot segments and traversal stay out.
+func TestValidateDesktopIDs(t *testing.T) {
+	base := `
+id: opencode-desktop
+name: OpenCode Desktop
+version: "1.0"
+sources:
+  - {url: "https://x/opencode.tar.gz", sha256: "` + strings.Repeat("a", 64) + `"}
+bin:
+  - {name: opencode-desktop, path: "{app}/opencode"}
+desktop:
+  - id: %s
+    name: OpenCode
+    exec: opencode-desktop
+`
+	for _, tc := range []struct {
+		id      string
+		wantErr bool
+	}{
+		{"ai.opencode.desktop.desktop", false},
+		{"code.desktop", false},
+		{".hidden.desktop", true},
+		{"foo..bar.desktop", true},
+		{"foo/bar.desktop", true},
+		{"nofile", true},
+	} {
+		if _, err := ParseBytes([]byte(strings.Replace(base, "%s", tc.id, 1))); (err != nil) != tc.wantErr {
+			t.Errorf("%s: error = %v, wantErr %v", tc.id, err, tc.wantErr)
+		}
+	}
+}
+
 // Categories, Keywords and MimeTypes are each written on one line of the
 // .desktop file. A newline in one used to pass validation and could add
 // keys, a second Exec= among them.
