@@ -103,9 +103,18 @@ printf '\nInstalled bunny %s to %s\n' "$tag" "$INSTALL_DIR/bunny"
 # passed as a prefix to this script (set for this command only) has to be
 # repeated. Without it setup would wire up ~/.bunny while the binary sits under
 # the custom root. setup then persists the value itself.
-setup="$INSTALL_DIR/bunny setup"
+shq() {
+  case "$1" in
+  *[!A-Za-z0-9_./-]* | "")
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+    ;;
+  *) printf '%s' "$1" ;;
+  esac
+}
+
+setup="$(shq "$INSTALL_DIR/bunny") setup"
 if [ -n "${BUNNY_HOME:-}" ]; then
-  setup="BUNNY_HOME=$BUNNY_HOME $setup"
+  setup="BUNNY_HOME=$(shq "$BUNNY_HOME") $setup"
 fi
 
 cat <<EOF

@@ -1,13 +1,19 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func shellQuoteForTest(s string) string {
+	if s != "" && strings.Trim(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
 
 func TestInstallScriptUsesReleaseLayout(t *testing.T) {
 	for _, tc := range []struct {
@@ -18,6 +24,8 @@ func TestInstallScriptUsesReleaseLayout(t *testing.T) {
 		{version: "latest", latest: "v0.8.0", release: "0.8.0", binDir: ".local/bin"},
 		{version: "latest", latest: "v0.9.0", release: "0.9.0", binDir: ".bunny/bin"},
 		{version: "v0.8.0", release: "0.8.0", customRoot: "custom", binDir: "custom/bin"},
+		{version: "v0.8.0", release: "0.8.0", customRoot: "custom root", binDir: "custom root/bin"},
+		{version: "v0.8.0", release: "0.8.0", customRoot: "it's root", binDir: "it's root/bin"},
 	} {
 		t.Run(tc.version+"/"+tc.binDir, func(t *testing.T) {
 			fixture := t.TempDir()
@@ -70,9 +78,9 @@ esac
 			if data, err := os.ReadFile(binary); err != nil || string(data) != "fixture" {
 				t.Fatalf("installed binary at %s = %q, %v", binary, data, err)
 			}
-			setup := binary + " setup"
+			setup := shellQuoteForTest(binary) + " setup"
 			if root != "" {
-				setup = fmt.Sprintf("BUNNY_HOME=%s %s", root, setup)
+				setup = "BUNNY_HOME=" + shellQuoteForTest(root) + " " + setup
 			}
 			if !strings.Contains(string(out), "\n  "+setup+"\n") {
 				t.Errorf("expected setup command %q in %s", setup, out)
