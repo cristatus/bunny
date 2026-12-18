@@ -60,8 +60,9 @@ func (c *Cleaner) Clean(id string, all bool) (*Report, error) {
 		if legacy := legacyDownloadCache(c.Paths, id); legacy != "" {
 			c.cleanOneCache(r, id, legacy, all)
 		}
-		c.recoverStagedUninstall(r, id)
-		c.cleanOneStaging(r, id)
+		if c.recoverStagedUninstall(r, id) {
+			c.cleanOneStaging(r, id)
+		}
 		c.cleanStore(r, id)
 		return r, errors.Join(r.Errors...)
 	}
@@ -96,34 +97,37 @@ func legacyDownloadCache(p *paths.Paths, id string) string {
 
 // recoverStagedUninstall puts back the package link an interrupted uninstall
 // moved into staging. Without this, clearing staging would delete the only
-// link while state still records the package as installed.
-func (c *Cleaner) recoverStagedUninstall(r *Report, id string) {
+// link while state still records the package as installed. It reports whether
+// staging is safe to clear: a failed restoration keeps it for a later retry.
+func (c *Cleaner) recoverStagedUninstall(r *Report, id string) bool {
 	if c.State == nil || !c.State.IsInstalled(id) {
-		return
+		return true
 	}
 	finalDir := c.Paths.AppDir(id)
 	if _, err := os.Lstat(finalDir); err == nil {
-		return
+		return true
 	} else if !os.IsNotExist(err) {
 		r.Errors = append(r.Errors, fmt.Errorf("inspect package link %s: %w", finalDir, err))
-		return
+		return false
 	}
 	trash := filepath.Join(c.Paths.StagingDir(id), "removed")
 	target, err := os.Readlink(trash)
 	if err != nil {
-		return
+		return true
 	}
 	want, err := versionLinkTarget(finalDir, c.Paths.VersionDir(id, c.State.Packages[id].Version))
 	if err != nil || target != want {
-		return
+		return true
 	}
 	if err := os.MkdirAll(filepath.Dir(finalDir), 0755); err != nil {
 		r.Errors = append(r.Errors, fmt.Errorf("restore package link %s: %w", finalDir, err))
-		return
+		return false
 	}
 	if err := os.Rename(trash, finalDir); err != nil {
 		r.Errors = append(r.Errors, fmt.Errorf("restore package link %s: %w", finalDir, err))
+		return false
 	}
+	return true
 }
 
 // cleanOneStaging drops a package's abandoned staging dir.
@@ -232,8 +236,8 @@ func (c *Cleaner) cleanAllStaging(r *Report) {
 		if isDisposableMarker(e.Name()) {
 			continue // keep the dir tagged disposable even when empty
 		}
-		if e.IsDir() {
-			c.recoverStagedUninstall(r, e.Name())
+		if e.IsDir() && !c.recoverStagedUninstall(r, e.Name()) {
+			continue // keep staging until its package link is restored
 		}
 		c.removeAll(r, filepath.Join(staging, e.Name()))
 	}

@@ -18,15 +18,23 @@ import (
 	"github.com/cristatus/bunny/internal/state"
 )
 
+const (
+	transactionInstall   = "install"
+	transactionUninstall = "uninstall"
+)
+
 // installTransaction records the files changed outside the staged package tree.
 // The saved state bytes are the commit marker: state.Save replaces the file
-// atomically, so recovery can distinguish a committed install from a rollback.
+// atomically, so recovery can distinguish a committed install or uninstall
+// from a rollback.
 type installTransaction struct {
+	Op                                          string
 	ID, FinalDir, StoreDir, WorkDir, NewVersion string
 	// StoreExisted marks a reinstall of the same version, whose earlier
 	// tree waits at Backup until the install commits.
 	StoreExisted bool
 	Backup       string
+	Purge        bool
 	StateBefore  []byte
 	// Link is the package's path as it was: the link to the previous
 	// version, or missing for a first install.
@@ -72,8 +80,16 @@ func (r fileRecord) restore() error {
 			return err
 		}
 	case "regular":
+		if info, err := os.Lstat(r.Path); err == nil && info.Mode().IsRegular() && info.Mode().Perm() == r.Mode {
+			if data, err := os.ReadFile(r.Path); err == nil && bytes.Equal(data, r.Data) {
+				return nil
+			}
+		}
 		return fsutil.WriteFile(r.Path, r.Data, r.Mode)
 	case "symlink":
+		if target, err := os.Readlink(r.Path); err == nil && target == r.Target {
+			return nil
+		}
 		if err := os.Remove(r.Path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -183,6 +199,44 @@ func (j *installTransaction) captureIntegration(i *Installer, old, next *manifes
 	return j.save(i.Paths)
 }
 
+// startUninstallTransaction journals everything uninstall can change before
+// state commits: the package link, the shims it may remove (or a fallback may
+// add), and its desktop integration.
+func startUninstallTransaction(i *Installer, id string, old *manifest.Manifest, shimNames []string, purge bool) (*installTransaction, error) {
+	stateBefore, err := os.ReadFile(i.Paths.StateFile())
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	finalDir := i.Paths.AppDir(id)
+	link, err := captureFile(finalDir)
+	if err != nil {
+		return nil, err
+	}
+	j := &installTransaction{
+		Op:          transactionUninstall,
+		ID:          id,
+		FinalDir:    finalDir,
+		Purge:       purge,
+		StateBefore: stateBefore,
+		Link:        link,
+	}
+	for _, name := range shimNames {
+		record, err := captureFile(i.Paths.Shim(name))
+		if err != nil {
+			return nil, err
+		}
+		j.Shims = append(j.Shims, record)
+	}
+	if err := j.save(i.Paths); err != nil {
+		return nil, err
+	}
+	if err := j.captureIntegration(i, old, nil); err != nil {
+		_ = os.Remove(i.Paths.TransactionFile())
+		return nil, err
+	}
+	return j, nil
+}
+
 // isNewTree reports whether path holds this transaction's package and version.
 func (j *installTransaction) isNewTree(path string) bool {
 	marker, err := readPackageMarker(path)
@@ -212,6 +266,12 @@ func RecoverPendingInstall(p *paths.Paths, links map[string]string) error {
 	}
 	if err := manifest.ValidateID(j.ID); err != nil {
 		return err
+	}
+	if j.Op == transactionUninstall {
+		return recoverPendingUninstall(p, links, &j)
+	}
+	if j.Op != "" && j.Op != transactionInstall {
+		return fmt.Errorf("unknown transaction operation %q", j.Op)
 	}
 	current, err := os.ReadFile(p.StateFile())
 	if err != nil && !os.IsNotExist(err) {
@@ -284,6 +344,88 @@ func RecoverPendingInstall(p *paths.Paths, links map[string]string) error {
 	_ = os.Remove(filepath.Dir(j.WorkDir)) // the package's staging dir, once empty
 	if err := os.Remove(p.TransactionFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	return nil
+}
+
+func recoverPendingUninstall(p *paths.Paths, links map[string]string, j *installTransaction) error {
+	current, err := os.ReadFile(p.StateFile())
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if bytes.Equal(current, j.StateBefore) {
+		if err := restorePendingUninstall(p, j); err != nil {
+			return err
+		}
+	} else {
+		if err := finishPendingUninstall(p, links, j); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(p.TransactionFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func restorePendingUninstall(p *paths.Paths, j *installTransaction) error {
+	if err := j.Link.restore(); err != nil {
+		return fmt.Errorf("restore package link: %w", err)
+	}
+	for _, record := range j.Integration {
+		if err := record.restore(); err != nil {
+			return fmt.Errorf("restore integration %s: %w", record.Path, err)
+		}
+	}
+	for _, record := range j.Shims {
+		if err := record.restore(); err != nil {
+			return fmt.Errorf("restore shim %s: %w", record.Path, err)
+		}
+	}
+	trash := filepath.Join(p.StagingDir(j.ID), "removed")
+	if err := os.Remove(trash); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("clear staged package link: %w", err)
+	}
+	_ = os.Remove(filepath.Dir(trash))
+	return nil
+}
+
+func finishPendingUninstall(p *paths.Paths, links map[string]string, j *installTransaction) error {
+	removed := &removalPlacement{
+		id:       j.ID,
+		store:    p.PackageStore(j.ID),
+		finalDir: j.FinalDir,
+		trashDir: filepath.Join(p.StagingDir(j.ID), "removed"),
+	}
+	if err := removed.Commit(); err != nil {
+		return fmt.Errorf("finish package removal: %w", err)
+	}
+	st, err := state.LoadAt(p.StateFile(), p.Root)
+	if err != nil {
+		return fmt.Errorf("load state for committed uninstall: %w", err)
+	}
+	kp := p.WithKinds(st.KindOf)
+	if err := SyncCurrent(kp, st); err != nil {
+		return fmt.Errorf("update current links: %w", err)
+	}
+	if err := SyncLinks(kp, st, links); err != nil {
+		return fmt.Errorf("update configured links: %w", err)
+	}
+	if err := os.Remove(p.ManifestFile(j.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove cached manifest: %w", err)
+	}
+	if err := os.RemoveAll(p.AppDownloadCache(j.ID)); err != nil {
+		return fmt.Errorf("remove cached downloads: %w", err)
+	}
+	if legacy := legacyDownloadCache(p, j.ID); legacy != "" {
+		if err := os.RemoveAll(legacy); err != nil {
+			return fmt.Errorf("remove legacy cached downloads: %w", err)
+		}
+	}
+	if j.Purge {
+		if err := os.RemoveAll(p.AppData(j.ID)); err != nil {
+			return fmt.Errorf("remove app data: %w", err)
+		}
 	}
 	return nil
 }

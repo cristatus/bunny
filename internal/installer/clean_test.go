@@ -158,6 +158,41 @@ func TestCleanRejectsInvalidScopedID(t *testing.T) {
 	}
 }
 
+// Clean must not delete staging when restoring an interrupted uninstall's
+// package link fails; the staged link is the only way to retry.
+func TestCleanRetainsStagingWhenUninstallRecoveryFails(t *testing.T) {
+	for _, scoped := range []bool{false, true} {
+		name := "all"
+		if scoped {
+			name = "scoped"
+		}
+		t.Run(name, func(t *testing.T) {
+			i := reviewInstaller(t)
+			installVersion(t, i, "1.0")
+			if _, err := i.stageRemoveApp("probe"); err != nil {
+				t.Fatal(err)
+			}
+			cliDir := filepath.Dir(i.Paths.AppDir("probe"))
+			if err := os.Remove(cliDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cliDir, []byte("blocked"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			id := ""
+			if scoped {
+				id = "probe"
+			}
+			if _, err := NewCleaner(i.Paths, i.Catalog, i.State).Clean(id, false); err == nil {
+				t.Error("expected restoration failure to be reported")
+			}
+			if _, err := os.Lstat(filepath.Join(i.Paths.StagingDir("probe"), "removed")); err != nil {
+				t.Fatalf("staging was removed after failed restoration: %v", err)
+			}
+		})
+	}
+}
+
 func TestFormatBytes(t *testing.T) {
 	cases := []struct {
 		in   int64

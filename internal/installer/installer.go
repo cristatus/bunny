@@ -486,18 +486,51 @@ func (i *Installer) Uninstall(id string, purge bool) error {
 	if manifestErr != nil && !catalog.Unresolved(manifestErr) {
 		return fmt.Errorf("load installed manifest: %w", manifestErr)
 	}
-	manifest := installedManifest
+	m := installedManifest
 	names := i.State.CommandsOwnedBy(id)
-	removed, err := i.stageRemoveApp(id)
-	if err != nil {
-		return err
-	}
-	if manifest != nil {
-		for _, name := range binNames(manifest) {
+	if m != nil {
+		for _, name := range binNames(m) {
 			if owner, ok := i.State.CommandOwner(name); !ok || owner == id {
 				names = appendMissing(names, name)
 			}
 		}
+	}
+
+	// Work out the fallback provider before recording the transaction, so the
+	// journal knows every shim uninstall may remove or add.
+	capability := i.State.Packages[id].Provides
+	wasActive := capability != "" && i.State.Providers[capability] == id
+	var fallbackID string
+	var fallbackManifest *manifest.Manifest
+	var fallbackNames []string
+	if wasActive {
+		future := i.State.Clone()
+		future.SetUninstalled(id)
+		fallbackID = future.ResolveProvider(capability)
+		if fallbackID != "" {
+			var err error
+			fallbackManifest, err = i.loadInstalledManifest(fallbackID)
+			if err != nil {
+				return fmt.Errorf("load fallback provider %s: %w", fallbackID, err)
+			}
+			fallbackNames = binNames(fallbackManifest)
+		}
+	}
+
+	if _, err := startUninstallTransaction(i, id, m,
+		appendMissing(slices.Clone(names), fallbackNames...), purge); err != nil {
+		return fmt.Errorf("record uninstall transaction: %w", err)
+	}
+	abort := func() {
+		if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
+			log.Warn("Failed to clear the uninstall transaction; the next bunny command retries it", "package", id, "error", err)
+		}
+	}
+
+	removed, err := i.stageRemoveApp(id)
+	if err != nil {
+		abort()
+		return err
 	}
 	log.Debug("Removing shims", "package", id, "dir", i.Paths.Bin(), "commands", names)
 	ours := i.presentShims(names)
@@ -507,10 +540,12 @@ func (i *Installer) Uninstall(id string, purge bool) error {
 		// would be refused as a batch over the one that failed.
 		_ = removed.Rollback()
 		i.restoreShims(ours)
+		abort()
 		return fmt.Errorf("remove shims: %w", err)
 	}
-	if err := i.removeDesktopIntegration(manifest, i.ownedFiles(id, manifest)); err != nil {
-		i.rollbackUninstall(removed, manifest, id, names, nil)
+	if err := i.removeDesktopIntegration(m, i.ownedFiles(id, m)); err != nil {
+		i.rollbackUninstall(removed, m, id, names, nil)
+		abort()
 		return fmt.Errorf("remove desktop integration: %w", err)
 	}
 
@@ -519,39 +554,31 @@ func (i *Installer) Uninstall(id string, purge bool) error {
 	// is missing/corrupt. SetUninstalled records a fallback provider from state
 	// too, so gating the shim/command wiring on the manifest would leave the
 	// fallback recorded but unwired (no commands, no shim).
-	capability := i.State.Packages[id].Provides
-	wasActive := capability != "" && i.State.Providers[capability] == id
 	i.State.SetUninstalled(id)
-	var fallbackNames []string
-	if wasActive {
-		if fallbackID := i.State.ResolveProvider(capability); fallbackID != "" {
-			fallback, err := i.loadInstalledManifest(fallbackID)
-			if err != nil {
-				*i.State = *stateBefore
-				i.rollbackUninstall(removed, manifest, id, names, fallbackNames)
-				return fmt.Errorf("load fallback provider %s: %w", fallbackID, err)
-			}
-			fallbackNames = binNames(fallback)
-			if err := i.State.CheckCommandConflicts(fallbackID, capability, fallbackNames); err != nil {
-				*i.State = *stateBefore
-				i.rollbackUninstall(removed, manifest, id, names, nil)
-				return fmt.Errorf("activate fallback provider %s: %w", fallbackID, err)
-			}
-			if err := i.installShims(fallback); err != nil {
-				*i.State = *stateBefore
-				i.rollbackUninstall(removed, manifest, id, names, fallbackNames)
-				return fmt.Errorf("restore fallback provider %s shims: %w", fallbackID, err)
-			}
-			if err := i.State.SetProviderCommands(capability, fallbackID, fallbackNames); err != nil {
-				*i.State = *stateBefore
-				i.rollbackUninstall(removed, manifest, id, names, fallbackNames)
-				return fmt.Errorf("activate fallback provider %s: %w", fallbackID, err)
-			}
+	if wasActive && fallbackID != "" {
+		if err := i.State.CheckCommandConflicts(fallbackID, capability, fallbackNames); err != nil {
+			*i.State = *stateBefore
+			i.rollbackUninstall(removed, m, id, names, nil)
+			abort()
+			return fmt.Errorf("activate fallback provider %s: %w", fallbackID, err)
+		}
+		if err := i.installShims(fallbackManifest); err != nil {
+			*i.State = *stateBefore
+			i.rollbackUninstall(removed, m, id, names, fallbackNames)
+			abort()
+			return fmt.Errorf("restore fallback provider %s shims: %w", fallbackID, err)
+		}
+		if err := i.State.SetProviderCommands(capability, fallbackID, fallbackNames); err != nil {
+			*i.State = *stateBefore
+			i.rollbackUninstall(removed, m, id, names, fallbackNames)
+			abort()
+			return fmt.Errorf("activate fallback provider %s: %w", fallbackID, err)
 		}
 	}
 	if err := i.saveState(); err != nil {
 		*i.State = *stateBefore
-		i.rollbackUninstall(removed, manifest, id, names, fallbackNames)
+		i.rollbackUninstall(removed, m, id, names, fallbackNames)
+		abort()
 		return fmt.Errorf("save state: %w", err)
 	}
 	var cleanupErrs []error
@@ -582,6 +609,11 @@ func (i *Installer) Uninstall(id string, purge bool) error {
 		log.Debug("Purging package data", "package", id, "path", i.Paths.AppData(id))
 		if err := os.RemoveAll(i.Paths.AppData(id)); err != nil {
 			cleanupErrs = append(cleanupErrs, fmt.Errorf("remove app data: %w", err))
+		}
+	}
+	if len(cleanupErrs) == 0 {
+		if err := os.Remove(i.Paths.TransactionFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			cleanupErrs = append(cleanupErrs, fmt.Errorf("clear uninstall transaction: %w", err))
 		}
 	}
 
