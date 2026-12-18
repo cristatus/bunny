@@ -95,7 +95,13 @@ func renderUse(capability, id, version, previous string, shims []string) string 
 
 func rollbackProviderSwitch(a *App, before *state.State, oldNames, newNames []string, bunnyPath string) {
 	*a.State = *before
-	if err := shim.Remove(a.Paths.Bin(), shim.Difference(newNames, oldNames), bunnyPath); err != nil {
+	var added []string
+	for _, name := range shim.Difference(newNames, oldNames) {
+		if _, global := before.GlobalCommands[name]; !global {
+			added = append(added, name)
+		}
+	}
+	if err := shim.Remove(a.Paths.Bin(), added, bunnyPath); err != nil {
 		log.Warn("Failed to remove provider shims during rollback", "error", err)
 	}
 	if err := shim.Install(a.Paths.Bin(), oldNames, bunnyPath); err != nil {
