@@ -287,7 +287,7 @@ func (s *State) ActivatesOnInstall(id, capability string) bool {
 	if capability == "" {
 		return true
 	}
-	active := s.ResolveProvider(capability)
+	active := s.Providers[capability]
 	return active == "" || active == id
 }
 

@@ -193,6 +193,21 @@ func TestSetProviderCommandsRemovesPreviousProviderCommands(t *testing.T) {
 	}
 }
 
+func TestActivatesOnInstallFollowsActiveProvider(t *testing.T) {
+	s := Empty()
+	s.SetInstalled("node", "22", "node", "sdk")
+	s.SetInstalled("node-22", "22", "node", "sdk")
+	if err := s.SetProvider("node", "node-22"); err != nil {
+		t.Fatal(err)
+	}
+	if s.ActivatesOnInstall("node", "node") {
+		t.Error("reinstalling a package named like the capability must not override the active provider")
+	}
+	if !s.ActivatesOnInstall("node-22", "node") {
+		t.Error("reinstalling the active provider should activate it")
+	}
+}
+
 func TestResolveProviderHandlesIDAndCapability(t *testing.T) {
 	s := Empty()
 	s.SetInstalled("node-22", "22", "node", "")
