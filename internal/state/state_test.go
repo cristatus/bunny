@@ -333,12 +333,18 @@ func TestSourcePersists(t *testing.T) {
 	}
 }
 
-// Uninstall removes every recorded integration file, so a relative or
-// unclean path must never reach it: Save refuses one, and Load drops it while
-// keeping the package and its safe entries.
-func TestRecordedIntegrationFilesMustBeAbsolute(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.json")
-	data := []byte(`{"version":1,"packages":{"tool":{"version":"1","files":["share/x","/a/../b","/share/ok"]}}}`)
+// Uninstall removes every recorded integration file, so an absolute or
+// escaping path must never reach it: Save refuses one, and Load drops it while
+// keeping the package and its safe entries. Legacy absolute paths are
+// migrated to root-relative paths instead.
+func TestRecordedIntegrationFilesMustBeRelative(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "root")
+	path := filepath.Join(root, "state", "state.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"version":1,"packages":{"tool":{"version":"1","files":["share/x","../escape","/a/../b",` +
+		`"` + filepath.Join(root, "share", "icons", "icon.png") + `"]}}}`)
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -346,13 +352,35 @@ func TestRecordedIntegrationFilesMustBeAbsolute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load should repair, not reject: %v", err)
 	}
-	if got := s.Packages["tool"].Files; !slices.Equal(got, []string{"/share/ok"}) {
-		t.Errorf("files after repair = %v, want only the safe entry", got)
+	want := []string{"share/x", filepath.Join("share", "icons", "icon.png")}
+	if got := s.Packages["tool"].Files; !slices.Equal(got, want) {
+		t.Errorf("files after repair = %v, want %v", got, want)
 	}
 
-	s.SetFiles("tool", []string{"relative"})
+	s.SetFiles("tool", []string{filepath.Join(root, "share", "icons", "icon.png")})
 	if err := s.Validate(); err == nil {
-		t.Error("Validate must refuse a relative integration file")
+		t.Error("Validate must refuse an absolute integration file")
+	}
+}
+
+func TestLoadMigratesIntegrationFilesFromAnotherRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "new-root")
+	path := filepath.Join(root, "state", "state.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(t.TempDir(), "old-root", "share", "man", "man1", "tool.1")
+	data := []byte(`{"version":1,"packages":{"tool":{"version":"1","files":["` + legacy + `"]}}}`)
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadAt(path, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join("share", "man", "man1", "tool.1")
+	if got := s.Packages["tool"].Files; !slices.Equal(got, []string{want}) {
+		t.Errorf("migrated files = %v, want [%s]", got, want)
 	}
 }
 

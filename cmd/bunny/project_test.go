@@ -319,7 +319,11 @@ func TestInactiveSDKReinstallRetainsIntegrationOwnership(t *testing.T) {
 	if err := a.Installer.Install(context.Background(), "jdk-21", true, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(a.State.Packages["jdk-21"].Files, file) {
+	rel, err := filepath.Rel(a.Paths.Root, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(a.State.Packages["jdk-21"].Files, rel) {
 		t.Fatalf("inactive reinstall lost integration ownership: %v", a.State.Packages["jdk-21"].Files)
 	}
 	if err := a.Installer.Uninstall("jdk-21", false); err != nil {

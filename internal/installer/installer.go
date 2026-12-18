@@ -326,7 +326,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 
 	i.State.SetInstalled(id, m.Version, m.Provides, kind)
 	i.State.SetSource(id, pkg.Source.Name)
-	i.State.SetFiles(id, integrationFiles)
+	i.State.SetFiles(id, i.storedIntegrationFiles(integrationFiles))
 	switch {
 	case m.Provides != "" && becomeActive:
 		if err := i.State.SetProviderCommands(m.Provides, id, newCommands); err != nil {
@@ -952,12 +952,31 @@ func (i *Installer) installShims(m *manifest.Manifest) error {
 // its manifest declares stands in for it.
 func (i *Installer) ownedFiles(id string, m *manifest.Manifest) []string {
 	if pkg, ok := i.State.Packages[id]; ok && pkg.Files != nil {
-		return pkg.Files
+		files := make([]string, 0, len(pkg.Files))
+		for _, rel := range pkg.Files {
+			files = append(files, filepath.Join(i.Paths.Root, rel))
+		}
+		return files
 	}
 	if m == nil {
 		return nil
 	}
 	return slices.Sorted(maps.Keys(desktop.ManagedFiles(i.Paths, m, i.Paths.Vars(id, m.Version))))
+}
+
+// storedIntegrationFiles turns absolute integration paths into the
+// root-relative paths state records.
+func (i *Installer) storedIntegrationFiles(files []string) []string {
+	out := make([]string, 0, len(files))
+	for _, path := range files {
+		rel, err := filepath.Rel(i.Paths.Root, path)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			log.Warn("Ignoring integration file outside bunny root", "path", path)
+			continue
+		}
+		out = append(out, rel)
+	}
+	return out
 }
 
 // installDesktopIntegration writes the package's entries, icons, completions

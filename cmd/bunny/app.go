@@ -204,7 +204,7 @@ func New() (*App, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("inspect install transaction: %w", err)
 	}
-	st, err := state.Load(p.StateFile())
+	st, err := state.LoadAt(p.StateFile(), p.Root)
 	if err != nil {
 		return nil, fmt.Errorf("load state: %w", err)
 	}
@@ -279,7 +279,7 @@ func (a *App) withMutation(ctx context.Context, fn func() error) error {
 	if err := installer.RecoverPendingInstall(a.Paths, links); err != nil {
 		return fmt.Errorf("recover interrupted install: %w", err)
 	}
-	st, err := state.Load(a.Paths.StateFile())
+	st, err := state.LoadAt(a.Paths.StateFile(), a.Paths.Root)
 	if err != nil {
 		return fmt.Errorf("reload state after locking: %w", err)
 	}

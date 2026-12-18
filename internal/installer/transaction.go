@@ -234,7 +234,7 @@ func RecoverPendingInstall(p *paths.Paths, links map[string]string) error {
 		if err := seedData(filepath.Join(j.WorkDir, "seed"), p.AppData(j.ID)); err != nil {
 			log.Warn("Failed to seed package data during recovery", "package", j.ID, "error", err)
 		}
-		st, err := state.Load(p.StateFile())
+		st, err := state.LoadAt(p.StateFile(), p.Root)
 		if err != nil {
 			return fmt.Errorf("load state for committed transaction: %w", err)
 		}

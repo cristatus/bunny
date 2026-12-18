@@ -1230,8 +1230,12 @@ func TestIntegrationFilesBunnyDidNotWriteSurviveReinstallAndUninstall(t *testing
 		t.Fatal(err)
 	}
 	assertForeignIntact("install")
-	if got := i.State.Packages["tool"].Files; !slices.Equal(got, []string{ours}) {
-		t.Errorf("recorded files = %v, want only the one bunny wrote, %s", got, ours)
+	rel, err := filepath.Rel(i.Paths.Root, ours)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := i.State.Packages["tool"].Files; !slices.Equal(got, []string{rel}) {
+		t.Errorf("recorded files = %v, want only the one bunny wrote, %s", got, rel)
 	}
 
 	if err := i.Install(context.Background(), "tool", true, nil); err != nil {
@@ -1245,6 +1249,44 @@ func TestIntegrationFilesBunnyDidNotWriteSurviveReinstallAndUninstall(t *testing
 	assertForeignIntact("uninstall")
 	if _, err := os.Stat(ours); !os.IsNotExist(err) {
 		t.Errorf("the completion bunny wrote must be removed: %v", err)
+	}
+}
+
+// Moving Bunny's root must keep integration ownership attached to the moved
+// files, not leave state pointing at the original root.
+func TestIntegrationOwnershipFollowsMovedRoot(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "payload")
+	if err := os.WriteFile(src, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := &manifest.Manifest{
+		ID: "tool", Name: "Tool", Version: "1",
+		Sources:     []manifest.Source{{URL: "file://" + src, SHA256: sha256Of("x")}},
+		Bin:         []manifest.Binary{{Name: "tool", Path: "{app}/tool"}},
+		Prepare:     []string{"true"},
+		Completions: &manifest.Completions{Bash: "{app}/marker"},
+	}
+	i := installerWith(t, map[string]*manifest.Manifest{"tool": m}, nil)
+	if err := i.Install(context.Background(), "tool", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	newRoot := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(i.Paths.Root, newRoot); err != nil {
+		t.Fatal(err)
+	}
+	p := paths.At(newRoot)
+	loaded, err := state.LoadAt(p.StateFile(), p.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = p.WithKinds(loaded.KindOf)
+	moved := New(p, i.Catalog, loaded)
+	moved.BunnyPath = func(string) (string, error) { return p.BunnyBinary(), nil }
+	if err := moved.Uninstall("tool", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(p.BashCompletions(), "marker")); !os.IsNotExist(err) {
+		t.Errorf("relocated integration file was not removed: %v", err)
 	}
 }
 

@@ -61,10 +61,11 @@ type Package struct {
 	// an install predating it, and for a catalog that cannot name itself.
 	Source string `json:"source,omitempty"`
 	// Files are the icons, completions and man pages bunny wrote for the
-	// package into directories it shares with the rest of the system. Only
-	// these are overwritten or removed; a file bunny found already in place
-	// and left alone is not listed. nil marks an install that predates the
-	// record, so it is kept unset rather than omitted when empty.
+	// package into directories it shares with the rest of the system, stored
+	// relative to Bunny's root so the root can move. Only these are overwritten
+	// or removed; a file bunny found already in place and left alone is not
+	// listed. nil marks an install that predates the record, so it is kept
+	// unset rather than omitted when empty.
 	Files []string `json:"files"`
 }
 
@@ -81,6 +82,12 @@ func Empty() *State {
 
 // Load reads state from path. A missing file returns Empty().
 func Load(path string) (*State, error) {
+	return LoadAt(path, inferRoot(path))
+}
+
+// LoadAt reads state from path, migrating legacy absolute integration file
+// records under root to root-relative paths.
+func LoadAt(path, root string) (*State, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -120,10 +127,20 @@ func Load(path string) (*State, error) {
 	// Debug, not Warn: repair does not persist (Load is a read path with no
 	// lock), so a lingering inconsistency would otherwise re-log on every single
 	// command until a mutation rewrites state.
-	for _, note := range s.repair() {
+	for _, note := range s.repair(root) {
 		log.Debug("Repaired inconsistent state", "detail", note)
 	}
 	return &s, nil
+}
+
+// inferRoot derives Bunny's root from the conventional state file path
+// <root>/state/state.json, or "" for any other layout.
+func inferRoot(path string) string {
+	dir := filepath.Dir(filepath.Clean(path))
+	if filepath.Base(dir) == "state" {
+		return filepath.Dir(dir)
+	}
+	return ""
 }
 
 // Clone returns a deep copy. Used by the installer to roll back state when
@@ -172,7 +189,7 @@ func (s *State) Validate() error {
 			}
 		}
 		for _, file := range pkg.Files {
-			if !safeFilePath(file) {
+			if !safeStoredFile(file) {
 				return fmt.Errorf("package %q records an unsafe integration file %q", id, file)
 			}
 		}
@@ -212,9 +229,55 @@ func safeCommandName(name string) bool {
 	return name != "" && name != "." && name != ".." && filepath.Base(name) == name && !strings.ContainsAny(name, `/\\`)
 }
 
-// safeFilePath accepts only the absolute, clean paths bunny itself records.
-func safeFilePath(path string) bool {
-	return filepath.IsAbs(path) && filepath.Clean(path) == path
+// safeStoredFile accepts only clean paths relative to Bunny's root.
+func safeStoredFile(path string) bool {
+	if path == "" || filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return false
+	}
+	return path != "." && path != ".." && !strings.HasPrefix(path, ".."+string(filepath.Separator))
+}
+
+// legacyRelativeIntegrationPath converts an absolute integration path recorded
+// before paths were stored relative. If it lies under root, or names a path
+// beneath a share/ directory from an older root, it yields the relative path.
+func legacyRelativeIntegrationPath(root, path string) (string, bool) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", false
+	}
+	if root != "" {
+		if rel, err := filepath.Rel(root, path); err == nil && safeStoredFile(rel) {
+			return rel, true
+		}
+	}
+	marker := string(filepath.Separator) + "share" + string(filepath.Separator)
+	if i := strings.LastIndex(path, marker); i >= 0 {
+		rel := filepath.Join("share", path[i+len(marker):])
+		if safeStoredFile(rel) {
+			return rel, true
+		}
+	}
+	return "", false
+}
+
+func normalizeIntegrationFiles(files []string, root string) ([]string, []string) {
+	if files == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(files))
+	var notes []string
+	for _, file := range files {
+		if safeStoredFile(file) {
+			out = append(out, file)
+			continue
+		}
+		if rel, ok := legacyRelativeIntegrationPath(root, file); ok {
+			out = append(out, rel)
+			notes = append(notes, fmt.Sprintf("migrated integration file %q to %q", file, rel))
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("dropped unsafe integration file %q", file))
+	}
+	return out, notes
 }
 
 // repair prunes referentially-inconsistent entries so a slightly-corrupt state
@@ -223,7 +286,7 @@ func safeFilePath(path string) bool {
 // inconsistencies — the kinds Validate rejects that can be dropped without
 // guessing intent — leaving the survivors internally consistent so a later Save
 // passes Validate. It never invents data.
-func (s *State) repair() []string {
+func (s *State) repair(root string) []string {
 	var notes []string
 	// Packages first: dropping a bad package cascades into the command and
 	// provider passes below, which key off s.Packages.
@@ -238,12 +301,14 @@ func (s *State) repair() []string {
 		case pkg.Provides != "" && manifest.ValidateID(pkg.Provides) != nil:
 			delete(s.Packages, id)
 			notes = append(notes, fmt.Sprintf("dropped package %q with invalid capability %q", id, pkg.Provides))
-		case slices.ContainsFunc(pkg.Files, func(file string) bool { return !safeFilePath(file) }):
+		case pkg.Files != nil && slices.ContainsFunc(pkg.Files, func(file string) bool { return !safeStoredFile(file) }):
 			// Uninstall removes these paths, so an unsafe one must not survive
-			// a read path either. The package itself is still sound.
-			pkg.Files = slices.DeleteFunc(slices.Clone(pkg.Files), func(file string) bool { return !safeFilePath(file) })
+			// a read path either. Legacy absolute paths under a root are
+			// migrated; the package itself is still sound.
+			normalized, fileNotes := normalizeIntegrationFiles(pkg.Files, root)
+			pkg.Files = normalized
 			s.Packages[id] = pkg
-			notes = append(notes, fmt.Sprintf("dropped unsafe integration files recorded for %q", id))
+			notes = append(notes, fileNotes...)
 		}
 	}
 	for command, owner := range s.Commands {
@@ -322,8 +387,9 @@ func (s *State) SetInstalled(id, version, provides, kind string) {
 	}
 }
 
-// SetFiles records the shared integration files bunny wrote for id. The
-// record is never nil once set, even when nothing was written.
+// SetFiles records the shared integration files bunny wrote for id, relative
+// to Bunny's root. The record is never nil once set, even when nothing was
+// written.
 func (s *State) SetFiles(id string, files []string) {
 	pkg, ok := s.Packages[id]
 	if !ok {
