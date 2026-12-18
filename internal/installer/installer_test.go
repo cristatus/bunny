@@ -790,6 +790,45 @@ func TestUninstallActivatesFallbackWhenManifestMissing(t *testing.T) {
 	}
 }
 
+func TestUninstallInactiveProviderDoesNotNeedActiveManifest(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(src, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	makeNode := func(id, version string) *manifest.Manifest {
+		return &manifest.Manifest{
+			ID: id, Name: id, Version: version, Provides: "node",
+			Sources: []manifest.Source{{URL: "file://" + src, SHA256: sha256Of("x")}},
+			Bin:     []manifest.Binary{{Name: "node", Path: "{app}/node"}},
+		}
+	}
+	manifests := map[string]*manifest.Manifest{
+		"node-22": makeNode("node-22", "22"),
+		"node-24": makeNode("node-24", "24"),
+	}
+	i := installerWith(t, manifests, nil)
+	if err := i.Install(context.Background(), "node-24", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.Install(context.Background(), "node-22", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The active provider's manifest is gone; removing the inactive sibling
+	// must neither need it for reverse dependencies nor try to activate the
+	// already-active provider again.
+	delete(manifests, "node-24")
+	os.Remove(i.Paths.ManifestFile("node-24"))
+	if err := i.Uninstall("node-22", false); err != nil {
+		t.Fatal(err)
+	}
+	if i.State.IsInstalled("node-22") {
+		t.Fatal("inactive provider was not removed")
+	}
+	if got := i.State.ResolveProvider("node"); got != "node-24" {
+		t.Fatalf("provider = %q, want active node-24 untouched", got)
+	}
+}
+
 func TestUninstallCleansShimsAndState(t *testing.T) {
 	srcFile := filepath.Join(t.TempDir(), "x")
 	os.WriteFile(srcFile, []byte("x"), 0644)

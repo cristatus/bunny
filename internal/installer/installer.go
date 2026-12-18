@@ -520,9 +520,10 @@ func (i *Installer) Uninstall(id string, purge bool) error {
 	// too, so gating the shim/command wiring on the manifest would leave the
 	// fallback recorded but unwired (no commands, no shim).
 	capability := i.State.Packages[id].Provides
+	wasActive := capability != "" && i.State.Providers[capability] == id
 	i.State.SetUninstalled(id)
 	var fallbackNames []string
-	if capability != "" {
+	if wasActive {
 		if fallbackID := i.State.ResolveProvider(capability); fallbackID != "" {
 			fallback, err := i.loadInstalledManifest(fallbackID)
 			if err != nil {
@@ -601,7 +602,8 @@ func (i *Installer) checkReverseDependencies(id string) error {
 		}
 		m, err := i.loadInstalledManifest(otherID)
 		if err != nil {
-			return fmt.Errorf("load %s while checking reverse dependencies: %w", otherID, err)
+			log.Warn("Skipping reverse-dependency check for an unreadable manifest", "package", otherID, "error", err)
+			continue
 		}
 		for _, req := range m.Requires {
 			capability, minMajor, hasMin := manifest.ParseRequirement(req)
