@@ -67,7 +67,7 @@ func TestInterruptedUpgradeRestoresTheLink(t *testing.T) {
 	i.Catalog.(*fakeCatalog).manifests["probe"].Version = "2.0"
 	i.SaveState = func(_ *state.State, _ string) error { panic("simulated process death before state commit") }
 	func() { defer func() { _ = recover() }(); _ = i.Install(t.Context(), "probe", true, nil) }()
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		t.Fatal(err)
 	}
 	if got := linkedTo(t, i, "probe"); got != i.Paths.VersionDir("probe", "1.0") {
@@ -97,7 +97,7 @@ func TestFailedReinstallOfTheSameVersionKeepsTheTree(t *testing.T) {
 		func() { defer func() { _ = recover() }(); _ = i.Install(t.Context(), "probe", true, nil) }()
 		// A failed install rolls back by itself; only a crash needs recovery.
 		if crash {
-			if err := RecoverPendingInstall(i.Paths); err != nil {
+			if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -183,6 +183,23 @@ func TestCleanKeepsTheVersionStateRecords(t *testing.T) {
 	}
 	if got := storeVersions(t, i, "probe"); !slices.Equal(got, []string{"1.0"}) {
 		t.Errorf("store holds %v, want the installed 1.0 kept", got)
+	}
+	if _, err := os.Lstat(i.Paths.AppDir("probe")); err != nil {
+		t.Errorf("the staged package link must be restored before staging is cleaned: %v", err)
+	}
+}
+
+func TestCleanByIDRestoresStagedUninstall(t *testing.T) {
+	i := reviewInstaller(t)
+	installVersion(t, i, "1.0")
+	if _, err := i.stageRemoveApp("probe"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewCleaner(i.Paths, i.Catalog, i.State).Clean("probe", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(i.Paths.AppDir("probe")); err != nil {
+		t.Errorf("clean by id must restore the staged link: %v", err)
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/cristatus/bunny/internal/catalog"
+	"github.com/cristatus/bunny/internal/config"
 	"github.com/cristatus/bunny/internal/manifest"
 	"github.com/cristatus/bunny/internal/paths"
 	"github.com/cristatus/bunny/internal/state"
@@ -467,5 +469,57 @@ func TestOnlyRunSkipsTheInterruptHandler(t *testing.T) {
 		if got := isRunCommand(ctx.Command()); got != c.run {
 			t.Errorf("%v (%q): isRunCommand = %v, want %v", c.args, ctx.Command(), got, c.run)
 		}
+	}
+}
+
+// A command that waited on the mutation lock must recover an interrupted
+// install before touching state itself; App.New only checks before locking.
+func TestWithMutationRecoversPendingInstall(t *testing.T) {
+	root := t.TempDir()
+	p := paths.At(root)
+	if err := os.MkdirAll(p.State(), 0755); err != nil {
+		t.Fatal(err)
+	}
+	st := state.Empty()
+	if err := st.Save(p.StateFile()); err != nil {
+		t.Fatal(err)
+	}
+	stateBefore, err := os.ReadFile(p.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(p.StagingDir("probe"), "build")
+	if err := os.MkdirAll(work, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "leftover"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	tx := map[string]any{
+		"ID":          "probe",
+		"FinalDir":    p.AppDir("probe"),
+		"StoreDir":    p.VersionDir("probe", "1.0"),
+		"WorkDir":     work,
+		"NewVersion":  "1.0",
+		"StateBefore": stateBefore,
+		"Link":        map[string]any{"Path": p.AppDir("probe"), "Kind": "missing"},
+		"Manifest":    map[string]any{"Path": p.ManifestFile("probe"), "Kind": "missing"},
+	}
+	data, err := json.Marshal(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.TransactionFile(), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Paths: p, State: state.Empty(), Config: &config.Config{}}
+	if err := a.withMutation(context.Background(), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(p.TransactionFile()); !os.IsNotExist(err) {
+		t.Errorf("transaction not recovered under the lock: %v", err)
+	}
+	if _, err := os.Lstat(work); !os.IsNotExist(err) {
+		t.Errorf("staging work dir not cleared under the lock: %v", err)
 	}
 }

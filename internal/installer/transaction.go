@@ -15,6 +15,7 @@ import (
 	"github.com/cristatus/bunny/internal/fsutil"
 	"github.com/cristatus/bunny/internal/manifest"
 	"github.com/cristatus/bunny/internal/paths"
+	"github.com/cristatus/bunny/internal/state"
 )
 
 // installTransaction records the files changed outside the staged package tree.
@@ -196,7 +197,8 @@ func (j *installTransaction) isOwnTree(path string) bool {
 
 // RecoverPendingInstall must run while the mutation lock is held. It either
 // finishes cleanup for committed state or restores every pre-commit artifact.
-func RecoverPendingInstall(p *paths.Paths) error {
+// links are the configured links to rebuild when state had already committed.
+func RecoverPendingInstall(p *paths.Paths, links map[string]string) error {
 	data, err := os.ReadFile(p.TransactionFile())
 	if os.IsNotExist(err) {
 		return nil
@@ -227,6 +229,21 @@ func RecoverPendingInstall(p *paths.Paths) error {
 			if err := removeOwnedTree(backup); err != nil {
 				log.Warn("Failed to remove the replaced version; bunny clean retries it", "path", backup, "error", err)
 			}
+		}
+		// Finish the post-commit work the killed process may not have reached.
+		if err := seedData(filepath.Join(j.WorkDir, "seed"), p.AppData(j.ID)); err != nil {
+			log.Warn("Failed to seed package data during recovery", "package", j.ID, "error", err)
+		}
+		st, err := state.Load(p.StateFile())
+		if err != nil {
+			return fmt.Errorf("load state for committed transaction: %w", err)
+		}
+		kp := p.WithKinds(st.KindOf)
+		if err := SyncCurrent(kp, st); err != nil {
+			log.Warn("Failed to update current links during recovery", "error", err)
+		}
+		if err := SyncLinks(kp, st, links); err != nil {
+			log.Warn("Failed to update configured links during recovery", "error", err)
 		}
 	} else {
 		if err := j.Link.restore(); err != nil {

@@ -196,7 +196,7 @@ func New() (*App, error) {
 		if err != nil {
 			return nil, fmt.Errorf("lock interrupted install: %w", err)
 		}
-		recoverErr := installer.RecoverPendingInstall(p)
+		recoverErr := installer.RecoverPendingInstall(p, cfg.Links)
 		closeErr := lock.Close()
 		if err := errors.Join(recoverErr, closeErr); err != nil {
 			return nil, fmt.Errorf("recover interrupted install: %w", err)
@@ -272,6 +272,13 @@ func (a *App) withMutation(ctx context.Context, fn func() error) error {
 	}
 	defer lock.Close()
 
+	var links map[string]string
+	if a.Config != nil {
+		links = a.Config.Links
+	}
+	if err := installer.RecoverPendingInstall(a.Paths, links); err != nil {
+		return fmt.Errorf("recover interrupted install: %w", err)
+	}
 	st, err := state.Load(a.Paths.StateFile())
 	if err != nil {
 		return fmt.Errorf("reload state after locking: %w", err)

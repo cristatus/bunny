@@ -83,7 +83,7 @@ func New(paths *paths.Paths, cat catalog.Loader, st *state.State) *Installer {
 // Install runs the full workflow for a single package ID. force=true
 // re-installs even if the same version is already present.
 func (i *Installer) Install(ctx context.Context, id string, force bool, hook ProgressHook) error {
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		return fmt.Errorf("recover interrupted install: %w", err)
 	}
 	if hook == nil {
@@ -248,10 +248,10 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 	// replays the journal, which is idempotent, and clears it. Left behind, the
 	// journal would be judged against whatever state a later command saves.
 	abort := func() {
-		if err := RecoverPendingInstall(i.Paths); err != nil {
+		if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 			log.Warn("Failed to clear the install transaction; the next bunny command retries it", "package", id, "error", err)
-			cleanup()
 		}
+		cleanup()
 	}
 
 	hook.Phase("installing")
@@ -447,7 +447,7 @@ func (i *Installer) loadInstalledManifest(id string) (*manifest.Manifest, error)
 
 // Uninstall removes a package. purge=true also removes the per-app data dir.
 func (i *Installer) Uninstall(id string, purge bool) error {
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		return fmt.Errorf("recover interrupted install: %w", err)
 	}
 	if !i.State.IsInstalled(id) {

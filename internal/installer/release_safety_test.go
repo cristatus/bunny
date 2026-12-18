@@ -89,7 +89,7 @@ func TestInterruptedUpgradeRestoresPreviousInstallation(t *testing.T) {
 	i.Catalog.(*fakeCatalog).manifests["probe"].Version = "2.0"
 	i.SaveState = func(_ *state.State, _ string) error { panic("simulated process death before state commit") }
 	func() { defer func() { _ = recover() }(); _ = i.Install(context.Background(), "probe", true, nil) }()
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		t.Fatal(err)
 	}
 	restarted, err := state.Load(i.Paths.StateFile())
@@ -125,7 +125,7 @@ func TestInterruptedUpgradeRestoresDesktopEntry(t *testing.T) {
 	m.Desktop[0].Exec = "new"
 	i.SaveState = func(_ *state.State, _ string) error { panic("simulated process death") }
 	func() { defer func() { _ = recover() }(); _ = i.Install(context.Background(), "probe", true, nil) }()
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.ReadFile(desktopPath)
@@ -150,7 +150,7 @@ func TestInterruptedAfterStateCommitKeepsUpgrade(t *testing.T) {
 		panic("simulated process death after commit")
 	}
 	func() { defer func() { _ = recover() }(); _ = i.Install(context.Background(), "probe", true, nil) }()
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, err := state.Load(i.Paths.StateFile())
@@ -169,7 +169,7 @@ func TestInterruptedFirstInstallRemovesUncommittedTree(t *testing.T) {
 	i := reviewInstaller(t)
 	i.SaveState = func(_ *state.State, _ string) error { panic("simulated process death") }
 	func() { defer func() { _ = recover() }(); _ = i.Install(context.Background(), "probe", false, nil) }()
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(i.Paths.AppDir("probe")); !os.IsNotExist(err) {
@@ -210,7 +210,7 @@ func TestRejectedInstallDoesNotCleanPreexistingTree(t *testing.T) {
 	if err := i.Install(context.Background(), "probe", false, nil); err == nil {
 		t.Fatal("install replaced an existing tree")
 	}
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(keep); err != nil || string(data) != "keep" {
@@ -230,7 +230,7 @@ func TestInstallPreservesDanglingSymlinkDestination(t *testing.T) {
 	if err := i.Install(context.Background(), "probe", false, nil); err == nil {
 		t.Fatal("install replaced dangling symlink")
 	}
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(target); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -249,7 +249,7 @@ func TestInterruptedUpgradeRestoresLegacyTreeWithoutMarker(t *testing.T) {
 	i.Catalog.(*fakeCatalog).manifests["probe"].Version = "2.0"
 	i.SaveState = func(_ *state.State, _ string) error { panic("simulated process death") }
 	func() { defer func() { _ = recover() }(); _ = i.Install(context.Background(), "probe", true, nil) }()
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, err := state.Load(i.Paths.StateFile())
@@ -292,7 +292,7 @@ func TestRecoveryAfterCommitToleratesAnUndeletableBackup(t *testing.T) {
 		panic("simulated process death after commit")
 	}
 	func() { defer func() { _ = recover() }(); _ = i.Install(context.Background(), "probe", true, nil) }()
-	if err := RecoverPendingInstall(i.Paths); err != nil {
+	if err := RecoverPendingInstall(i.Paths, i.Links); err != nil {
 		t.Fatalf("recovery must not fail over a leftover backup: %v", err)
 	}
 	if _, err := os.Lstat(i.Paths.TransactionFile()); !os.IsNotExist(err) {
