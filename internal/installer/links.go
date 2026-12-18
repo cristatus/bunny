@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/cristatus/bunny/internal/paths"
 	"github.com/cristatus/bunny/internal/state"
@@ -29,7 +28,7 @@ func SyncLinks(p *paths.Paths, st *state.State, links map[string]string) error {
 }
 
 func syncLink(p *paths.Paths, st *state.State, id, link string) error {
-	if insideRoot(p.Root, link) {
+	if p.Contains(link) {
 		return fmt.Errorf("%s is inside bunny's root", link)
 	}
 	if info, err := os.Lstat(link); err == nil {
@@ -61,33 +60,4 @@ func syncLink(p *paths.Paths, st *state.State, id, link string) error {
 		return fmt.Errorf("%s is in the way of staging the link", tmp)
 	}
 	return pointLink(link, target, tmp)
-}
-
-// insideRoot reports whether path, or the directory it resolves into, lies in
-// root: a link reached through a symlinked directory is still inside.
-func insideRoot(root, path string) bool {
-	within := func(root, path string) bool {
-		return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
-	}
-	if within(root, path) {
-		return true
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		realRoot = root
-	}
-	// Resolve the parents, never the link itself, which points into the root
-	// by design; the nearest existing ancestor decides.
-	dir, rest := filepath.Dir(path), filepath.Base(path)
-	for {
-		if real, err := filepath.EvalSymlinks(dir); err == nil {
-			return within(realRoot, filepath.Join(real, rest))
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return false
-		}
-		rest = filepath.Join(filepath.Base(dir), rest)
-		dir = parent
-	}
 }

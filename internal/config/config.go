@@ -23,6 +23,7 @@ import (
 
 	"github.com/cristatus/bunny/internal/catalog"
 	"github.com/cristatus/bunny/internal/manifest"
+	"github.com/cristatus/bunny/internal/paths"
 )
 
 // Wildcard is the Env/Dirs key that applies to every package.
@@ -382,6 +383,18 @@ func (c *Config) validateLinks() error {
 		}
 		seen[path] = id
 		c.Links[id] = path
+	}
+	return nil
+}
+
+// ValidateLinks rejects configured links whose path lies inside Bunny's own
+// root. The config loader does not know which root is active; callers that do
+// invoke this before mutating anything.
+func (c *Config) ValidateLinks(p *paths.Paths) error {
+	for _, id := range slices.Sorted(maps.Keys(c.Links)) {
+		if p.Contains(c.Links[id]) {
+			return fmt.Errorf("links.%s: %s is inside bunny's root %s", id, c.Links[id], p.Root)
+		}
 	}
 	return nil
 }

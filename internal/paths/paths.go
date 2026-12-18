@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/cristatus/bunny/internal/manifest"
 )
@@ -119,6 +120,35 @@ func (p *Paths) InstallRoots() []string {
 // already installed.
 func (p *Paths) InstallDir(id, kind string) string {
 	return filepath.Join(p.InstallRoot(kind), id)
+}
+
+// Contains reports whether path, or the directory it resolves into, lies in
+// p.Root: a link reached through a symlinked directory is still inside.
+func (p *Paths) Contains(path string) bool {
+	within := func(root, path string) bool {
+		return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+	}
+	if within(p.Root, path) {
+		return true
+	}
+	realRoot, err := filepath.EvalSymlinks(p.Root)
+	if err != nil {
+		realRoot = p.Root
+	}
+	// Resolve the parents, never the link itself, which points into the root
+	// by design; the nearest existing ancestor decides.
+	dir, rest := filepath.Dir(path), filepath.Base(path)
+	for {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return within(realRoot, filepath.Join(real, rest))
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
 }
 
 // OwnsLink reports whether link is a symlink to id's install directory under

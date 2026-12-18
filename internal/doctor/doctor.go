@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/cristatus/bunny/internal/config"
+	"github.com/cristatus/bunny/internal/fsutil"
 	"github.com/cristatus/bunny/internal/paths"
 	"github.com/cristatus/bunny/internal/runtime"
 	"github.com/cristatus/bunny/internal/shim"
@@ -546,28 +547,65 @@ func LinksCheck(p *paths.Paths, s LinksState, links map[string]string) []Result 
 		return nil
 	}
 	const name = "Links"
-	var missing, foreign []string
-	for _, id := range slices.Sorted(maps.Keys(links)) {
-		link := links[id]
-		info, err := os.Lstat(link)
-		switch {
-		case err != nil:
-			if s.IsInstalled(id) {
-				missing = append(missing, id+" ("+tilde(link)+")")
-			}
-		case info.Mode()&os.ModeSymlink == 0 || !p.OwnsLink(id, link):
-			foreign = append(foreign, id+" ("+tilde(link)+")")
+	var failures, warnings, fixes []string
+	addFix := func(fix string) {
+		if !slices.Contains(fixes, fix) {
+			fixes = append(fixes, fix)
 		}
 	}
-	if len(foreign) > 0 {
-		return []Result{{Name: name, Severity: Fail,
-			Detail: fmt.Sprintf("%d occupied by something bunny did not make: %s", len(foreign), strings.Join(foreign, ", ")),
-			Fix:    "move the listed path(s) aside, then reinstall the package with bunny install --force"}}
+	for _, id := range slices.Sorted(maps.Keys(links)) {
+		link := links[id]
+		if p.Contains(link) {
+			failures = append(failures, fmt.Sprintf("%s (%s is inside bunny's root)", id, tilde(link)))
+			addFix("choose a path outside " + tilde(p.Root) + " for links." + id)
+			continue
+		}
+		info, err := os.Lstat(link)
+		installed := s.IsInstalled(id)
+		if err != nil {
+			if os.IsNotExist(err) {
+				if installed {
+					warnings = append(warnings, id+" ("+tilde(link)+")")
+					addFix("reinstall the package with bunny install --force")
+				}
+				continue
+			}
+			failures = append(failures, fmt.Sprintf("%s (%s: %v)", id, tilde(link), err))
+			continue
+		}
+		symlink := info.Mode()&os.ModeSymlink != 0
+		if !installed {
+			if symlink && p.OwnsLink(id, link) {
+				warnings = append(warnings, fmt.Sprintf("%s (%s is stale)", id, tilde(link)))
+				addFix("remove stale link(s), or let the next install or uninstall sync them")
+			} else {
+				failures = append(failures, fmt.Sprintf("%s (%s) is occupied by something bunny did not make", id, tilde(link)))
+				addFix("move the listed path(s) aside, then reinstall the package with bunny install --force")
+			}
+			continue
+		}
+		if !symlink || !p.OwnsLink(id, link) {
+			failures = append(failures, fmt.Sprintf("%s (%s) is occupied by something bunny did not make", id, tilde(link)))
+			addFix("move the listed path(s) aside, then reinstall the package with bunny install --force")
+			continue
+		}
+		target, _ := fsutil.LinkTarget(link)
+		if want := p.AppDir(id); filepath.Clean(target) != filepath.Clean(want) {
+			warnings = append(warnings, fmt.Sprintf("%s (%s points to %s, expected %s)", id, tilde(link), target, want))
+			addFix("reinstall the package with bunny install --force")
+		}
 	}
-	if len(missing) > 0 {
+	if len(failures) > 0 {
+		detail := fmt.Sprintf("%d configured link(s) need attention: %s", len(failures), strings.Join(failures, "; "))
+		if len(warnings) > 0 {
+			detail += "; also " + strings.Join(warnings, "; ")
+		}
+		return []Result{{Name: name, Severity: Fail, Detail: detail, Fix: strings.Join(fixes, "; ")}}
+	}
+	if len(warnings) > 0 {
 		return []Result{{Name: name, Severity: Warn,
-			Detail: fmt.Sprintf("%d missing: %s", len(missing), strings.Join(missing, ", ")),
-			Fix:    "reinstall the package with bunny install --force"}}
+			Detail: fmt.Sprintf("%d missing or stale: %s", len(warnings), strings.Join(warnings, ", ")),
+			Fix:    strings.Join(fixes, "; ")}}
 	}
 	return []Result{{Name: name, Severity: OK, Detail: fmt.Sprintf("%d configured link(s) in place", len(links))}}
 }

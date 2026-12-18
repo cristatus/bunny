@@ -217,7 +217,10 @@ links:
 ```
 
 Bunny creates the link on install, follows updates, and removes it on
-uninstall. A link you make yourself is yours: bunny never updates or removes it.
+uninstall. Bunny identifies its links by their target (the package's install
+directory); a link pointing anywhere else is left alone. A link you make
+yourself that points at a package's install directory is treated as bunny's
+and updated or removed with the package.
 
 ## Building from Source
 

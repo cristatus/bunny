@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cristatus/bunny/internal/catalog"
+	"github.com/cristatus/bunny/internal/paths"
 )
 
 func write(t *testing.T, body string) string {
@@ -424,6 +426,38 @@ func TestLoadLinks(t *testing.T) {
 		if _, err := Load(write(t, yaml)); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+}
+
+func TestValidateLinksRejectsPathsInsideRoot(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	p := paths.At("/home/u/.bunny")
+	cfg, err := Load(write(t, "links:\n  jdk-21: /home/u/.bunny/opt/jdk\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.ValidateLinks(p); err == nil || !strings.Contains(err.Error(), "inside bunny's root") {
+		t.Errorf("path inside root must be rejected, got %v", err)
+	}
+	root := t.TempDir()
+	p = paths.At(root)
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	viaLink, err := Load(write(t, "links:\n  jdk-21: "+filepath.Join(alias, "opt", "jdk")+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := viaLink.ValidateLinks(p); err == nil {
+		t.Error("a path through a symlink into the root must be rejected")
+	}
+	outside, err := Load(write(t, "links:\n  jdk-21: /opt/jdk\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := outside.ValidateLinks(p); err != nil {
+		t.Errorf("outside path rejected: %v", err)
 	}
 }
 

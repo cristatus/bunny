@@ -480,7 +480,7 @@ func TestShimsCheckSkipsShadowingWhenBinIsNotOnPath(t *testing.T) {
 }
 
 func TestLinksCheck(t *testing.T) {
-	p := paths.At(t.TempDir())
+	p := paths.At(t.TempDir()).WithKinds(func(string) string { return "sdk" })
 	dir := t.TempDir()
 	st := &stubPinState{installed: map[string]bool{"jdk-21": true}}
 	link := filepath.Join(dir, "jdk")
@@ -499,6 +499,28 @@ func TestLinksCheck(t *testing.T) {
 	}
 	if got := LinksCheck(p, st, nil); got != nil {
 		t.Errorf("no links configured: %v, want no row", got)
+	}
+	// An uninstalled package's stale bunny-owned link must not read as OK.
+	if got := LinksCheck(p, &stubPinState{}, map[string]string{"jdk-21": link}); got[0].Severity != Warn || !strings.Contains(got[0].Detail, "stale") {
+		t.Errorf("stale uninstalled link: %v, want a stale warning", got[0])
+	}
+	// A path inside the root is a configuration error with an actionable fix.
+	inside := filepath.Join(p.Root, "opt", "jdk")
+	if got := LinksCheck(p, st, map[string]string{"jdk-21": inside}); got[0].Severity != Fail || !strings.Contains(got[0].Detail, "inside bunny's root") {
+		t.Errorf("inside-root link: %v, want a failure", got[0])
+	}
+	// A wrong target for an installed package is reported, not accepted.
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.Symlink(p.InstallDir("jdk-21", "cli"), other); err != nil {
+		t.Fatal(err)
+	}
+	if got := LinksCheck(p, st, map[string]string{"jdk-21": other}); got[0].Severity != Warn || !strings.Contains(got[0].Detail, "expected") {
+		t.Errorf("wrong-target link: %v, want a warning", got[0])
+	}
+	// Foreign and missing entries must both be reported.
+	both := map[string]string{"jdk-21": filepath.Join(dir, "missing"), "node-22": link}
+	if got := LinksCheck(p, st, both); got[0].Severity != Fail || !strings.Contains(got[0].Detail, "jdk-21") {
+		t.Errorf("foreign plus missing: %v, want a failure naming both", got[0])
 	}
 }
 

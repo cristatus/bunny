@@ -184,6 +184,13 @@ func New() (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve paths: %w", err)
 	}
+	cfg, err := config.Load(p.UserConfigFile())
+	if err != nil {
+		return nil, fmt.Errorf("load user config: %w", err)
+	}
+	if err := cfg.ValidateLinks(p); err != nil {
+		return nil, err
+	}
 	if _, err := os.Lstat(p.TransactionFile()); err == nil {
 		lock, err := state.AcquireLock(context.Background(), p.MutationLock())
 		if err != nil {
@@ -200,10 +207,6 @@ func New() (*App, error) {
 	st, err := state.Load(p.StateFile())
 	if err != nil {
 		return nil, fmt.Errorf("load state: %w", err)
-	}
-	cfg, err := config.Load(p.UserConfigFile())
-	if err != nil {
-		return nil, fmt.Errorf("load user config: %w", err)
 	}
 
 	app := &App{Context: context.Background(), State: st, Config: cfg}
