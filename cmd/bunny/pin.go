@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/log"
 
+	"github.com/cristatus/bunny/internal/manifest"
 	"github.com/cristatus/bunny/internal/shim"
 )
 
@@ -36,24 +37,25 @@ func (c *PinCmd) Run(a *App) error {
 	if err := pin.Validate(); err != nil {
 		return err
 	}
-	if a.State.IsInstalled(pin.PackageID()) {
-		if err := pin.CheckInstalled(a.State); err != nil {
-			return err
+	return a.withMutation(a.context(), func() error {
+		if a.State.IsInstalled(pin.PackageID()) {
+			if err := pin.CheckInstalled(a.State); err != nil {
+				return err
+			}
 		}
-	}
-
-	if err := shim.WriteProjectVersion(cwd, c.Capability, pin.Value); err != nil {
-		return fmt.Errorf("write pin: %w", err)
-	}
-	log.Info("Pinned", "capability", c.Capability, "version", pin.Value,
-		"file", filepath.Join(cwd, shim.ProjectVersionFile))
-	p := a.status()
-	p.Println()
-	p.Print(pinConfirmation(c.Capability, pin.Value))
-	if candidate := pin.PackageID(); !a.State.IsInstalled(candidate) {
-		log.Warn("pinned version is not installed", "package", candidate)
-	}
-	return nil
+		if err := shim.WriteProjectVersion(cwd, c.Capability, pin.Value); err != nil {
+			return fmt.Errorf("write pin: %w", err)
+		}
+		log.Info("Pinned", "capability", c.Capability, "version", pin.Value,
+			"file", filepath.Join(cwd, shim.ProjectVersionFile))
+		p := a.status()
+		p.Println()
+		p.Print(pinConfirmation(c.Capability, pin.Value))
+		if candidate := pin.PackageID(); !a.State.IsInstalled(candidate) {
+			log.Warn("pinned version is not installed", "package", candidate)
+		}
+		return nil
+	})
 }
 
 // pinConfirmation is the one-line result of a successful pin.
@@ -71,18 +73,23 @@ func (c *UnpinCmd) Run(a *App) error {
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
 	}
-	removed, err := shim.RemoveProjectVersion(cwd, c.Capability)
-	if err != nil {
-		return fmt.Errorf("remove pin: %w", err)
+	if err := manifest.ValidateID(c.Capability); err != nil {
+		return fmt.Errorf("invalid capability %q: %w", c.Capability, err)
 	}
-	log.Info("Unpinned", "capability", c.Capability, "removed", removed,
-		"file", filepath.Join(cwd, shim.ProjectVersionFile))
-	p := a.status()
-	p.Println()
-	if !removed {
-		p.Println("no pin to remove for " + c.Capability)
+	return a.withMutation(a.context(), func() error {
+		removed, err := shim.RemoveProjectVersion(cwd, c.Capability)
+		if err != nil {
+			return fmt.Errorf("remove pin: %w", err)
+		}
+		log.Info("Unpinned", "capability", c.Capability, "removed", removed,
+			"file", filepath.Join(cwd, shim.ProjectVersionFile))
+		p := a.status()
+		p.Println()
+		if !removed {
+			p.Println("no pin to remove for " + c.Capability)
+			return nil
+		}
+		p.Println("unpinned " + c.Capability)
 		return nil
-	}
-	p.Println("unpinned " + c.Capability)
-	return nil
+	})
 }
