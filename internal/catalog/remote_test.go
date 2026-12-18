@@ -502,6 +502,30 @@ func TestRemoteSlowRevalidationDoesNotReplaceANewerRefresh(t *testing.T) {
 	}
 }
 
+func TestLegacyIndexCacheWithoutSourceWorksOffline(t *testing.T) {
+	cache := t.TempDir()
+	r := NewRemote("https://x", cache)
+	if err := os.MkdirAll(filepath.Dir(r.IndexPath()), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.IndexPath(), []byte(testIndex), 0644); err != nil {
+		t.Fatal(err)
+	}
+	offline := NewRemote("https://x", cache).WithHTTPGet(func(string) (*http.Response, error) {
+		return nil, errors.New("offline")
+	})
+	pkgs, err := offline.List()
+	if err != nil {
+		t.Fatalf("legacy cache without a source stamp must remain usable offline: %v", err)
+	}
+	if len(pkgs) != 2 {
+		t.Errorf("legacy cache returned %d packages, want 2", len(pkgs))
+	}
+	if pkgs, err := offline.ListCached(); err != nil || len(pkgs) != 2 {
+		t.Errorf("ListCached on legacy cache = %d, %v", len(pkgs), err)
+	}
+}
+
 func TestCachedIndexFromAnotherURLIsAMiss(t *testing.T) {
 	cache := t.TempDir()
 	old := NewRemote("https://old", cache)

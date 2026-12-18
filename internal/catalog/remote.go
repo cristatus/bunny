@@ -348,11 +348,13 @@ func (r *Remote) loadIndex() (*Index, error) {
 func (r *Remote) loadCachedIndex() (*Index, error) {
 	// The cache directory is keyed by catalog name, so a changed remote URL
 	// would otherwise keep serving the old catalog until the TTL ran out.
+	// Caches written before the source stamp existed have no file to compare;
+	// accept them so an upgraded install still works offline until refreshed.
 	source, err := os.ReadFile(r.sourcePath())
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	if string(source) != r.baseURL {
+	if err == nil && string(source) != r.baseURL {
 		return nil, fmt.Errorf("cached index is from %s, not %s", source, r.baseURL)
 	}
 	data, err := os.ReadFile(r.indexPath)
