@@ -1128,6 +1128,30 @@ func TestFailedInstallLeavesDataUntouched(t *testing.T) {
 	if _, err := os.Stat(seeded); !os.IsNotExist(err) {
 		t.Errorf("a failed install seeded %s: %v", seeded, err)
 	}
+	if _, err := os.Lstat(i.Paths.AppData("tomcat")); !os.IsNotExist(err) {
+		t.Errorf("a failed install left the data directory behind: %v", err)
+	}
+}
+
+func TestSeedDataRefusesSymlinkedDestinationParent(t *testing.T) {
+	seedDir := t.TempDir()
+	dataDir := t.TempDir()
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(seedDir, "conf"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seedDir, "conf", "server.xml"), []byte("shipped"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dataDir, "conf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedData(seedDir, dataDir); err == nil {
+		t.Fatal("seeding through a symlinked parent must be refused")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "server.xml")); !os.IsNotExist(err) {
+		t.Errorf("seeding wrote outside {data}: %v", err)
+	}
 }
 
 // A completion another tool already put in place is left alone at install,

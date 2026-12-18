@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -159,11 +160,20 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 	// the install commits.
 	seedDir := filepath.Join(workDir, "seed")
 	dataDir := i.Paths.AppData(id)
+	committed := false
+	var createdShadow []string
 	// Removing the package's staging dir succeeds only once it is empty, so
-	// a tree a reinstall set aside there is never swept with the build.
+	// a tree a reinstall set aside there is never swept with the build. A
+	// failed install also returns any {data} directory prepare created on its
+	// behalf to the state it found.
 	cleanup := func() {
 		os.RemoveAll(workDir)
 		os.Remove(filepath.Dir(workDir))
+		if !committed {
+			for i := len(createdShadow) - 1; i >= 0; i-- {
+				_ = os.Remove(createdShadow[i])
+			}
+		}
 	}
 
 	log.Debug("Install layout", "package", id, "kind", kind,
@@ -209,6 +219,11 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 		return err
 	}
 
+	for real := range shadow {
+		if _, err := os.Lstat(real); os.IsNotExist(err) {
+			createdShadow = append(createdShadow, real)
+		}
+	}
 	hook.Phase("extracting")
 	if err := i.runPrepare(ctx, m, workDir, srcDir, shadow, prepareVars); err != nil {
 		cleanup()
@@ -339,6 +354,7 @@ func (i *Installer) Install(ctx context.Context, id string, force bool, hook Pro
 		abort()
 		return fmt.Errorf("save state: %w", err)
 	}
+	committed = true
 	commitErr := placed.Commit()
 	if commitErr != nil {
 		log.Warn("Failed to remove replaced versions", "package", id, "error", commitErr)
@@ -1154,7 +1170,9 @@ func appendMissing(names []string, additions ...string) []string {
 // the real data directory, creating only what is not already there. Files are
 // never replaced and never removed: {data} belongs to the package and to
 // whoever has been editing its config since, so an upgrade seeds what is
-// missing and leaves the rest alone.
+// missing and leaves the rest alone. All writes stay inside dataDir: the
+// package owns that tree and may have planted symlinks in it, so every
+// component is checked and opened through a root.
 func seedData(seedDir, dataDir string) error {
 	entries, err := os.ReadDir(seedDir)
 	if os.IsNotExist(err) {
@@ -1166,6 +1184,20 @@ func seedData(seedDir, dataDir string) error {
 	if len(entries) == 0 {
 		return nil // the common case: most packages seed nothing
 	}
+	if info, err := os.Lstat(dataDir); os.IsNotExist(err) {
+		if err := os.MkdirAll(dataDir, 0755); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("package data directory %s is not a directory", dataDir)
+	}
+	root, err := os.OpenRoot(dataDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	return filepath.WalkDir(seedDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || path == seedDir {
 			return err
@@ -1174,12 +1206,11 @@ func seedData(seedDir, dataDir string) error {
 		if err != nil {
 			return err
 		}
-		dst := filepath.Join(dataDir, rel)
 		if d.IsDir() {
-			return os.MkdirAll(dst, 0755)
+			return seedMkdirAll(root, dataDir, rel)
 		}
-		if _, err := os.Lstat(dst); err == nil {
-			log.Debug("Keeping existing data file", "path", dst)
+		if _, err := root.Lstat(rel); err == nil {
+			log.Debug("Keeping existing data file", "path", filepath.Join(dataDir, rel))
 			return nil
 		} else if !os.IsNotExist(err) {
 			return err
@@ -1191,10 +1222,74 @@ func seedData(seedDir, dataDir string) error {
 		if !info.Mode().IsRegular() {
 			return nil // symlinks and devices are not something to seed
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		if err := seedMkdirAll(root, dataDir, filepath.Dir(rel)); err != nil {
 			return err
 		}
-		log.Debug("Seeded data file", "path", dst)
-		return fsutil.CopyFile(path, dst, info.Mode().Perm())
+		src, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+		if errors.Is(err, os.ErrExist) {
+			log.Debug("Keeping existing data file", "path", filepath.Join(dataDir, rel))
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := f.Chmod(info.Mode().Perm()); err != nil {
+			f.Close()
+			_ = root.Remove(rel)
+			return err
+		}
+		if _, err := io.Copy(f, src); err != nil {
+			f.Close()
+			_ = root.Remove(rel)
+			return err
+		}
+		if err := f.Sync(); err != nil {
+			f.Close()
+			_ = root.Remove(rel)
+			return err
+		}
+		if err := f.Close(); err != nil {
+			_ = root.Remove(rel)
+			return err
+		}
+		log.Debug("Seeded data file", "path", filepath.Join(dataDir, rel))
+		return nil
 	})
+}
+
+// seedMkdirAll creates rel beneath root one component at a time, refusing a
+// symlink or non-directory planted in the way.
+func seedMkdirAll(root *os.Root, dataDir, rel string) error {
+	if rel == "." || rel == "" {
+		return nil
+	}
+	current := ""
+	for _, part := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := root.Lstat(current)
+		switch {
+		case err == nil:
+			if info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("seed path %s traverses a symlink", filepath.Join(dataDir, current))
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("seed path %s is not a directory", filepath.Join(dataDir, current))
+			}
+		case os.IsNotExist(err):
+			if err := root.Mkdir(current, 0755); err != nil {
+				return err
+			}
+		default:
+			return err
+		}
+	}
+	return nil
 }
