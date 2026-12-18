@@ -49,8 +49,29 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A command waiting on the mutation lock recovers an interrupted install before
+  touching state; `bunny clean` restores a package link an interrupted uninstall
+  moved into staging, and committed recovery rebuilds current links, configured
+  links and seeded data.
+- Hardened sandbox: a write grant covering Bunny's root keeps `share`, the
+  state journal and lock, `current`, staging, cache and other packages' data
+  read-only, while the package's own `{data}` stays writable.
+- Seeding `{data}` refuses symlinked destination parents, and a failed install
+  removes a `{data}` directory it created.
+- Release-wide checksum lists reject a single bare hash, and an invalid GitHub
+  `tag-pattern` is reported instead of ignored.
+- Shell completions offer the new `sh` mode for `bunny init`.
+- Doctor and `bunny setup` detect stale desktop session files and profile init
+  lines; configured `links:` inside Bunny's root are rejected as configuration
+  errors, and doctor reports stale or wrong-target links.
+- Legacy catalog caches without a URL stamp remain usable offline.
+- Uninstalling a JDK whose manifest is unavailable still regenerates toolchain
+  files; uninstalling an inactive provider no longer needs the active
+  provider's manifest; a provider-switch rollback keeps pre-existing global
+  command shims; and `pin`/`unpin` serialize with other mutations.
 - zsh: `bunny init` registers bunny's completions itself instead of re-running
-  `compinit`, which rebuilt `~/.zcompdump` twice on every shell start.
+  `compinit`, which rebuilt `~/.zcompdump` twice on every shell start, without
+  overriding existing key bindings.
 - Sandbox: a package's own `XDG_RUNTIME_DIR` no longer moves the session bus
   mask or socket binds, `prepare:` steps run in their own session, and the
   ephemeral home and `persist` entries are opened when bwrap starts, so a

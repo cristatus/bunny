@@ -173,7 +173,8 @@ authoring lives in the [catalog](https://github.com/cristatus/bunny-catalog)):
 | `{id}`, `{version}` | the package id and version                            |
 
 A `prepare:` step writes `{data}` through staging; those files merge into the
-real data dir on commit without overwriting existing user edits.
+real data dir on commit without overwriting existing user edits. Seeding
+refuses a symlinked parent directory inside `{data}` rather than following it.
 
 Because `{data}` resolves per package ID, a capability key gives each version
 its own directory. Overrides also propagate to dependencies, so setting `jdk`
@@ -217,9 +218,10 @@ links:
 ```
 
 The link is created on install, follows updates, and is removed on uninstall.
-Paths are absolute or start with `~/`, must be outside bunny's root, and cannot
-repeat. A path that holds anything bunny did not make is left alone and
-reported, and `bunny doctor` lists links that are missing or occupied.
+Paths are absolute or start with `~/`, must be outside bunny's root (a path
+inside it is a config error), and cannot repeat. A path that holds anything
+bunny did not make is left alone and reported, and `bunny doctor` lists links
+that are missing, stale, pointing at another kind's directory, or occupied.
 Deleting an entry from the config leaves its link behind; remove it yourself.
 A link whose target is a package's install directory is treated as bunny's even
 if you created it by hand; any other target is left alone.

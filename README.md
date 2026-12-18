@@ -151,7 +151,7 @@ node --version   # 22.x
 | `bunny update [id]` | Check for package updates (`--apply` to install them; defaults to every installed package) |
 | `bunny self-update` | Check GitHub for a newer bunny release and install it |
 | `bunny doctor` | Validate layout, configuration, catalog health, shims, links, and pins |
-| `bunny setup` | Configure user session environment, completions, and shell rc integration (`--shell`) |
+| `bunny setup` | Configure user session environment, completions, and shell rc integration (`--shell`, `--desktop`) |
 | `bunny init [shell]` | Output shell initialization snippet (`bash`, `zsh`, `fish`, `sh` for `~/.profile`) |
 | `bunny completion [shell]` | Output shell tab-completion script (`bash`, `zsh`, `fish`) |
 | `bunny clean [id]` | Prune the download cache, abandoned installs, and versions no link points at (`--all` to drop the cache of installed packages too) |
@@ -189,7 +189,7 @@ Everything bunny installs lives under one root, `~/.bunny`:
 ├── data/{id}/              Per-package data directories ({data} placeholder)
 ├── share/                  Desktop entries, icons, man pages, completions
 ├── cache/                  Downloads and catalog index
-├── state/                  state.json, manifest snapshots, mutation lock
+├── state/                  state.json, manifest snapshots, install journal, mutation lock
 └── config/config.yaml      User configuration
 ```
 
@@ -199,11 +199,14 @@ until `bunny clean` removes them; `bunny doctor` counts them.
 A path a tool resolved through the link, such as a JVM's `java.home`, keeps
 working until then.
 
-Outside the root, `bunny setup` adds one line to your shell rc and, on a
-desktop, `~/.config/environment.d/bunny.conf` (or, without a systemd user
-session, a line in `~/.profile`), which puts `~/.bunny/share` on
-`XDG_DATA_DIRS` so the desktop finds bunny's applications. Log out and back in
-once after the first setup; later installs appear without it.
+Outside the root, `bunny setup` adds one line to your shell rc and, in a
+graphical session or with `--desktop`, writes
+`~/.config/environment.d/bunny.conf` (or, without a systemd user session, a
+line in `~/.profile`), which puts `~/.bunny/share` on `XDG_DATA_DIRS` so the
+desktop finds bunny's applications. Log out and back in once after the first
+setup; later installs appear without it. `bunny doctor` reports when the
+desktop session does not yet find them and whether to run `bunny setup` or log
+in again.
 
 Set `$BUNNY_HOME` to an absolute path to use another root.
 
@@ -217,10 +220,11 @@ links:
 ```
 
 Bunny creates the link on install, follows updates, and removes it on
-uninstall. Bunny identifies its links by their target (the package's install
-directory); a link pointing anywhere else is left alone. A link you make
-yourself that points at a package's install directory is treated as bunny's
-and updated or removed with the package.
+uninstall. Paths must be outside bunny's root, and `bunny doctor` reports
+missing, stale, or occupied links. Bunny identifies its links by their target
+(the package's install directory); a link pointing anywhere else is left alone.
+A link you make yourself that points at a package's install directory is
+treated as bunny's and updated or removed with the package.
 
 ## Building from Source
 

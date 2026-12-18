@@ -744,18 +744,23 @@ casualty and is intentional.
 
 Under hardened, Bunny's control state is read-only rather than writable. The
 baseline masks the host home it normally sits under, and Bunny binds the parts
-a shim reads — the shim directory, `state.json`, the manifest snapshots, and
-the install roots — back on top, read-only. A shim therefore still resolves a
-toolchain inside the boundary, while no mutation command works: `bunny install`
-fails on the read-only install root. Only the package's own `{data}` is
-writable. An `fs.write` grant broad enough to cover these paths, such as
-`~/.local` or `~/.bunny`, does not make them writable: they are bound
-read-only again on top of it, since the host later runs what they hold.
+a shim reads — the shim directory, `state.json`, the manifest snapshots, the
+store, and the install roots — back on top, read-only. A shim therefore still
+resolves a toolchain inside the boundary, while no mutation command works:
+`bunny install` fails on the read-only install root. `share/`, `state/` (the
+install journal and lock as well as `state.json`), `current/`, `staging/`,
+`cache/`, and other packages' `data/` directories are protected the same way;
+only the package's own `{data}` is writable. An `fs.write` grant broad enough
+to cover these paths, such as `~/.bunny` itself, does not make them writable:
+they are bound read-only again on top of it, since the host later reads or runs
+what they hold. A narrower grant inside a re-protected directory stays
+writable.
 
 These paths come from the resolved layout, not from the policy, so they follow
-`$BUNNY_HOME`, and a config file shared across machines stays correct. You never list them under `fs.read`. The tradeoff is that a hardened
-package can read every toolchain you have installed; what stays hidden is the
-rest of the host home, which is where credentials and documents live.
+`$BUNNY_HOME`, and a config file shared across machines stays correct. You
+never list them under `fs.read`. The tradeoff is that a hardened package can
+read every toolchain you have installed; what stays hidden is the rest of the
+host home, which is where credentials and documents live.
 
 ### Environment variables
 

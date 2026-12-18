@@ -164,6 +164,9 @@ though `~/.gitconfig` is out of reach. Credential-bearing settings such as
 4. Subsequent `bunny install <id>` commands match archive checksums against the
    local cache and install without network calls.
 
+Catalog indexes already cached under `~/.bunny/cache/catalogs/` remain usable
+offline, including caches created before the URL stamp was added.
+
 For permanent offline environments, host an internal catalog mirror pointing to
 internal artifact mirrors.
 

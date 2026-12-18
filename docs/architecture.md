@@ -34,7 +34,8 @@ through the link stays valid until `bunny clean` removes the versions no link
 points at. `current/<capability>` links to each capability's active provider and
 is rebuilt from state after every install, uninstall, and `bunny use`. Paths
 the user lists under `links:` in the config are rebuilt the same way, and bunny
-replaces only a link that already points at that package's install directory.
+replaces only a link that already points at that package's install directory;
+configured paths inside bunny's root are rejected at config load.
 
 `internal/config` is the source of truth for activation and user policy: it
 decides whether tool data is redirected and which exact package IDs run in the
@@ -68,10 +69,10 @@ providers, command ownership, and runtime-installed global commands. State is
 schema-versioned, validated on load and save, and replaced atomically.
 
 Every state-changing CLI command holds `mutation.lock` alongside `state.json`.
-State is reloaded from disk immediately after acquiring the lock, preventing two
-concurrent Bunny processes from committing mutations based on stale snapshots.
-Mutating commands must use `App.withMutation`; read-only commands do not acquire
-the lock.
+Recovery of an interrupted install runs under that lock, then state is reloaded
+from disk, preventing two concurrent Bunny processes from committing mutations
+based on stale snapshots or acting over a pending transaction. Mutating commands
+must use `App.withMutation`; read-only commands do not acquire the lock.
 
 Regular files in `bin/` are never treated as Bunny-owned shims. The command name
 `bunny` is reserved at manifest validation and shim layers.
@@ -90,24 +91,31 @@ tool's native paths there, so its contents belong to the user to clear, and
 Bunny keeps nothing there that it cannot regenerate.
 
 Remote index responses and checker metadata are bounded by size and timeout.
-The index cache is atomically replaced and uses a six-hour
-stale-while-revalidate policy, ensuring an expired cache remains usable offline.
+The index cache is atomically replaced, stamped with its source URL so a
+changed remote refetches, and uses a six-hour stale-while-revalidate policy,
+ensuring an expired cache remains usable offline. Caches written before the URL
+stamp existed are accepted as legacy caches until refreshed.
 Each index package summary includes `provides` and `requires` metadata when
 present in the manifest, keeping listing, search, completion, and
 reverse-dependency discovery fast without fetching remote manifests.
 
 ## Mutation transactions
 
-An install stages downloads and extracted files in `~/.bunny/staging`, on the
-same filesystem as the store, before moving the tree into the store and
-switching the package's link to it. Shims,
-desktop entries, manifest snapshots, and state are then committed with
-compensating rollback for failures. State acts as the commit record: it is never
-persisted until runnable binaries and manifest snapshots are verified.
+An install stages downloads and extracted files in `$BUNNY_HOME/staging`, on
+the same filesystem as the store, before moving the tree into the store and
+switching the package's link to it. Shims, desktop entries, manifest snapshots,
+and state are then committed with compensating rollback for failures. State
+acts as the commit record: it is never persisted until runnable binaries and
+manifest snapshots are verified; recovery after a commit finishes seeding,
+current links, and configured links. A failed install removes directories it
+created for `{data}`, and seeding merges through a root inside `{data}` that
+refuses symlinked parent components.
 
-Uninstall follows the reverse order: it checks reverse dependencies, moves the
-app directory aside, removes owned integrations, activates any fallback
-provider, and persists state before deleting the staged directory.
+Uninstall follows the reverse order: it checks reverse dependencies (skipping an
+unreadable manifest with a warning), moves the package link aside, removes owned
+integrations, activates any fallback provider only when the removed package was
+active, and persists state before deleting the staged directory. If uninstall is
+interrupted, `bunny clean` restores the staged link before clearing staging.
 
 Provider switching updates both the state ownership map and physical symlink
 shims. Commands unique to the previous provider are removed; failures restore
@@ -117,8 +125,8 @@ the previous state and shim set.
 
 - Integrity, state, dependency constraint, shim, and manifest snapshot failures
   are hard errors.
-- Optional desktop integration failures do not discard an otherwise usable
-  package; partial files are cleaned up and the warning is reported.
+- Desktop integration failures are hard errors: partial files are removed and
+  the install, including state and shims, is rolled back.
 - Batch operations aggregate independent failures rather than hiding all but the
   last one.
 - Cleanup reports successful removals alongside paths it could not remove.

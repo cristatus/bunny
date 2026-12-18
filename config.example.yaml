@@ -47,7 +47,9 @@
 #
 # Keep a path of your choosing linked to a package's install directory, for a
 # location you want to see or point other tools at. The link follows updates
-# and goes on uninstall. Bunny will not replace a path it did not make.
+# and goes on uninstall. Paths must be outside bunny's root. Bunny treats a
+# link whose target is a package's install directory as its own and leaves any
+# other path alone.
 
 # links:
 #   jdk-21: ~/opt/jdk-21

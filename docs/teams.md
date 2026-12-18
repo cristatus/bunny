@@ -25,6 +25,7 @@ Team onboarding:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/cristatus/bunny/main/install.sh | sh
 ~/.bunny/bin/bunny setup && exec $SHELL
+mkdir -p ~/.bunny/config
 cp /path/to/dotfiles/bunny/config.yaml ~/.bunny/config/config.yaml
 bunny install jdk-21 maven gradle node-22
 ```
