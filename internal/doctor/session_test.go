@@ -3,6 +3,7 @@ package doctor
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cristatus/bunny/internal/paths"
@@ -30,6 +31,17 @@ func withEntry(t *testing.T) *paths.Paths {
 		t.Fatal(err)
 	}
 	return p
+}
+
+func TestSessionEnvContentEscapesSystemdSyntax(t *testing.T) {
+	p := paths.At(`/opt/bunny$root\dir`)
+	content := SessionEnvContent(p)
+	if !strings.Contains(content, `BUNNY_HOME=/opt/bunny$$root\\dir`+"\n") {
+		t.Errorf("root line not escaped for environment.d:\n%s", content)
+	}
+	if !strings.Contains(content, `PATH=/opt/bunny$$root\\dir/bin:${PATH}`) {
+		t.Errorf("PATH line not escaped for environment.d:\n%s", content)
+	}
 }
 
 func TestSessionCheckIsSilentWithNothingToShow(t *testing.T) {
@@ -79,11 +91,19 @@ func TestSessionCheckWithoutSystemdLooksAtTheProfile(t *testing.T) {
 	if got := SessionCheck(p); len(got) != 1 || got[0].Severity != Warn {
 		t.Fatalf("commented-out profile line: got %+v, want a warning", got)
 	}
-	if err := os.WriteFile(profile, []byte(`eval "$(/h/.bunny/bin/bunny init sh)"`+"\n"), 0644); err != nil {
+	current := `eval "$(env BUNNY_HOME='` + p.Root + `' ` + p.BunnyBinary() + ` init sh)"` + "\n"
+	if err := os.WriteFile(profile, []byte(current), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got := SessionCheck(p); len(got) != 1 || got[0].Severity != OK {
 		t.Errorf("profile line present: got %+v, want OK", got)
+	}
+	// A line for another root or executable is stale, not current.
+	if err := os.WriteFile(profile, []byte(`eval "$(env BUNNY_HOME=/opt/old /opt/old/bin/bunny init sh)"`+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := SessionCheck(p); len(got) != 1 || got[0].Severity != Warn || got[0].Fix != "bunny setup" {
+		t.Errorf("stale profile line: got %+v, want setup", got)
 	}
 }
 
@@ -107,7 +127,14 @@ func TestSessionCheckNamesTheFix(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = SessionCheck(p)
+	if len(got) != 1 || got[0].Severity != Warn || got[0].Fix != "bunny setup" {
+		t.Fatalf("with a stale session env file: got %+v, want a warning to run setup", got)
+	}
+	if err := os.WriteFile(file, []byte(SessionEnvContent(p)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got = SessionCheck(p)
 	if len(got) != 1 || got[0].Severity != Warn || got[0].Fix != "log out and back in once" {
-		t.Fatalf("with a session env file: got %+v, want a warning to log in again", got)
+		t.Fatalf("with a current session env file: got %+v, want a warning to log in again", got)
 	}
 }

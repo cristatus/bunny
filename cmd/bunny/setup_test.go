@@ -359,6 +359,30 @@ func TestStaleRcInitNamesALineForAnotherRoot(t *testing.T) {
 	}
 }
 
+func TestStaleRcInitHandlesFishEscapedQuote(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "it's")
+	if err := os.MkdirAll(home, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	bunnyBin := filepath.Join(home, ".bunny", "bin", "bunny")
+	rc := filepath.Join(t.TempDir(), "config.fish")
+	current := initEvalLine("", bunnyBin, "fish")
+	if err := os.WriteFile(rc, []byte(current), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := staleRcInit(rc, "", bunnyBin, "fish"); got != "" {
+		t.Errorf("the current fish line with an escaped quote was called stale: %q", got)
+	}
+	legacy := initEvalLine("", filepath.Join(home, ".local", "bin", "bunny"), "fish")
+	if err := os.WriteFile(rc, []byte(legacy), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := staleRcInit(rc, "", bunnyBin, "fish"); got != strings.TrimSpace(legacy) {
+		t.Errorf("stale fish line with an escaped quote = %q, want %q", got, strings.TrimSpace(legacy))
+	}
+}
+
 func TestStaleRcInitRecognizesLegacyExecutable(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

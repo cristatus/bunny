@@ -29,19 +29,6 @@ var systemdSession = func() bool {
 	return ok
 }
 
-// sessionEnvContent is bunny's environment.d file. The system data dirs are
-// spelled out as the fallback because an unset XDG_DATA_DIRS means them, and
-// a value naming only bunny's share dir would hide every other application.
-func sessionEnvContent(p *paths.Paths) string {
-	content := "# managed by bunny — do not edit\n"
-	if root := pinnedRoot(p); root != "" {
-		content += fmt.Sprintf("%s=%s\n", paths.EnvHome, root)
-	}
-	content += fmt.Sprintf("XDG_DATA_DIRS=%s:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}\n", p.Share())
-	content += fmt.Sprintf("PATH=%s:${PATH}\n", p.Bin())
-	return content
-}
-
 // writeEnvironmentD writes ~/.config/environment.d/bunny.conf and reports
 // whether it changed anything.
 func writeEnvironmentD(p *paths.Paths) (string, bool, error) {
@@ -49,7 +36,7 @@ func writeEnvironmentD(p *paths.Paths) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	content := sessionEnvContent(p)
+	content := doctor.SessionEnvContent(p)
 	if cur, err := os.ReadFile(path); err == nil && string(cur) == content {
 		return path, false, nil
 	}
@@ -171,7 +158,7 @@ func ensureRcInit(rcPath, root, bunnyBin, shell string) (bool, error) {
 }
 
 // initCommandWord matches the shell word immediately before the init argument.
-var initCommandWord = regexp.MustCompile(`(?:^|[\s(])((?:[^\s'"()|;\\]|\\.|'[^']*'|"[^"]*")+)\s+init\b`)
+var initCommandWord = regexp.MustCompile(`(?:^|[\s(])((?:[^\s'"()|;\\]|\\.|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")+)\s+init\b`)
 
 // staleRcInit returns an active init line that points at another root or
 // explicitly invokes another installation, and "" when setup is current.
@@ -189,7 +176,10 @@ func staleRcInit(rcPath, root, bunnyBin, shell string) string {
 	pin := paths.EnvHome + "=" + quote(root)
 	currentBin := func(line string) bool {
 		match := initCommandWord.FindStringSubmatch(line)
-		if match == nil || !strings.Contains(match[1], "/") {
+		if match == nil {
+			return false // Unparseable line for this shell; do not call it current.
+		}
+		if !strings.Contains(match[1], "/") {
 			return true // No explicit executable path.
 		}
 		bin := match[1]
@@ -246,6 +236,8 @@ func (c *SetupCmd) Run(a *App) error {
 
 	return a.withMutation(a.context(), func() error {
 		bin := a.Paths.Bin()
+		bunnyBin := filepath.Join(bin, "bunny")
+		root := pinnedRoot(a.Paths)
 		p := a.status()
 		p.Println()
 
@@ -291,8 +283,6 @@ func (c *SetupCmd) Run(a *App) error {
 		if err != nil {
 			return err
 		}
-		bunnyBin := filepath.Join(bin, "bunny")
-		root := pinnedRoot(a.Paths)
 		added, err := ensureRcInit(rcPath, root, bunnyBin, shell)
 		if err != nil {
 			return fmt.Errorf("configure %s: %w", rcPath, err)
