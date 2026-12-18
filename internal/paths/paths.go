@@ -174,6 +174,7 @@ func (p *Paths) Shim(name string) string { return filepath.Join(p.Bin(), name) }
 // redirects a tool's native paths. Bunny writes only regenerable files here
 // (Maven's toolchains.xml), never anything it would need to recover the
 // install. It outlives an uninstall unless --purge is given.
+func (p *Paths) DataRoot() string         { return filepath.Join(p.Root, "data") }
 func (p *Paths) AppData(id string) string { return filepath.Join(p.Root, "data", id) }
 
 // DownloadCacheRoot holds package downloads. Its name cannot be a package
@@ -231,6 +232,14 @@ func (p *Paths) ManifestFile(id string) string {
 func (p *Paths) LayoutRoots() []string {
 	roots := append([]string{p.Bin(), p.StateFile(), p.Manifests(), p.Store()}, p.InstallRoots()...)
 	return slices.Sorted(slices.Values(roots))
+}
+
+// ControlRoots are Bunny's directories that host processes later read or
+// execute: desktop entries and completions, the state journal and lock,
+// current-provider links, staging, cache and other packages' data. A write
+// grant covering them must never make them writable to a sandboxed package.
+func (p *Paths) ControlRoots() []string {
+	return []string{p.Share(), p.State(), p.CurrentDir(), p.Staging(), p.Cache(), p.DataRoot()}
 }
 
 // --- Config + integration ---

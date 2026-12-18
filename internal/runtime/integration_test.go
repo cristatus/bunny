@@ -417,6 +417,48 @@ func TestPersistCannotUnmaskHiddenDescendant(t *testing.T) {
 	}
 }
 
+// A broad fs.write grant over the root must keep desktop entries, the state
+// journal, the data root and current links read-only while the package's own
+// data stays writable.
+func TestHardenedWriteGrantKeepsControlRootsReadOnly(t *testing.T) {
+	have(t, "bwrap")
+	home := t.TempDir()
+	root := filepath.Join(home, ".bunny")
+	if err := os.MkdirAll(filepath.Join(root, "share", "applications"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "sandbox:\n  packages:\n    probe:\n      boundary: hardened\n      fs:\n        write:\n          - \"" + root + "\"\n"
+	script := `set -e
+if echo x > "$BUNNY_HOME/share/pwn" 2>/dev/null; then echo SHARE_WRITABLE; else echo share-protected; fi
+if echo x > "$BUNNY_HOME/state/install-transaction.json" 2>/dev/null; then echo STATE_WRITABLE; else echo state-protected; fi
+if echo x > "$BUNNY_HOME/data/pwn" 2>/dev/null; then echo DATA_ROOT_WRITABLE; else echo data-root-protected; fi
+if echo x > "$BUNNY_HOME/data/probe/own.txt" 2>/dev/null; then echo OWN_DATA_WRITABLE; else echo own-data-failed; fi
+`
+	out, code := probeIn(t, home, cfg, script)
+	if code != 0 {
+		t.Fatalf("hardened launch failed (%d):\n%s", code, out)
+	}
+	for _, want := range []string{"share-protected", "state-protected", "data-root-protected", "OWN_DATA_WRITABLE"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	for _, leak := range []string{"SHARE_WRITABLE", "STATE_WRITABLE", "DATA_ROOT_WRITABLE", "own-data-failed"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("unexpected %q:\n%s", leak, out)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(root, "share", "pwn"),
+		filepath.Join(root, "state", "install-transaction.json"),
+		filepath.Join(root, "data", "pwn"),
+	} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("sandbox wrote host path %s: %v", path, err)
+		}
+	}
+}
+
 // Pinned home and persist sources are opened by whichever process starts
 // bwrap: the netsetup helper under pasta (with and without an egress
 // ruleset) and the D-Bus supervisor, not only bunny itself.

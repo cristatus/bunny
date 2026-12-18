@@ -78,6 +78,7 @@ type sandboxContext struct {
 type sandboxPlan struct {
 	args       []string // bwrap mounts, namespaces, and env operations
 	pin        string   // marker for sources opened just before bwrap starts (pin.go)
+	ensureDirs []string // protected directories the exec path creates before bwrap
 	tail       []string // --chdir, --, binary, argv
 	env        []string
 	needsLayer bool
@@ -1236,6 +1237,11 @@ func execPackageSandboxed(p *Prepared, cfg *config.Config, profileOverride strin
 	if plan.configDir != "" {
 		if err := os.MkdirAll(plan.configDir, 0755); err != nil {
 			return fmt.Errorf("create config directory %s: %w", plan.configDir, err)
+		}
+	}
+	for _, dir := range plan.ensureDirs {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return fmt.Errorf("create protected directory %s: %w", dir, err)
 		}
 	}
 	// The single reap point, and deliberately ahead of every launchState.ensure

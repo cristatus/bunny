@@ -140,7 +140,12 @@ func buildHardenedPlan(p *Prepared, policy *PackageSandbox, plan sandboxPlan, ne
 	}
 	plan.configDir = configDir
 	args = append(args, configArgs...)
-	args = append(args, reprotectLayoutArgs(p, plan.context.WritableRoots, write)...)
+	reprotectArgs, ensureDirs, err := reprotectLayoutArgs(p, plan.context.WritableRoots)
+	if err != nil {
+		return sandboxPlan{}, err
+	}
+	plan.ensureDirs = append(plan.ensureDirs, ensureDirs...)
+	args = append(args, reprotectArgs...)
 
 	// The baseline's private /run swallows the resolver configuration: on a
 	// systemd-resolved host /etc/resolv.conf is a symlink into /run, so it
@@ -369,34 +374,67 @@ func policySource(policy *PackageSandbox) string {
 	return "the " + policy.Profile + " profile"
 }
 
-// reprotectLayoutArgs binds Bunny's executable and layout read-only again where
-// a writable grant (fs.write, the cwd, {data}) covers them: the host runs
-// those files later, so a payload that could rewrite them would escape. A
-// write grant inside a re-protected root is bound again after it, so a policy
-// that widens one specific path keeps it writable.
-func reprotectLayoutArgs(p *Prepared, writable, write []string) []string {
+// reprotectLayoutArgs binds Bunny's executable, layout and control trees
+// read-only again where a writable grant (fs.write, the cwd, {data}) covers
+// them: the host runs those files later, so a payload that could rewrite them
+// would escape. A write grant inside a re-protected tree is bound again after
+// it, so a policy that widens one specific path keeps it writable, while the
+// package's own {data} stays writable under the protected data root.
+func reprotectLayoutArgs(p *Prepared, writable []string) (args, ensure []string, err error) {
 	roots := slices.Clone(writable)
 	for _, root := range writable {
 		roots = append(roots, resolveReal(root))
 	}
-	protected := slices.Clone(p.LayoutRoots)
-	if exe, err := os.Executable(); err == nil {
+	protected := append(slices.Clone(p.LayoutRoots), p.ControlRoots...)
+	if exe, exeErr := os.Executable(); exeErr == nil {
 		protected = append(protected, exe)
 	}
-	var args []string
+	control := make(map[string]bool, len(p.ControlRoots))
+	for _, path := range p.ControlRoots {
+		control[filepath.Clean(path)] = true
+	}
 	for _, path := range dedupSorted(protected) {
+		path = filepath.Clean(path)
 		real := resolveReal(path)
 		if !pathCoveredBy(path, roots) && !pathCoveredBy(real, roots) {
 			continue
 		}
-		for _, target := range dedupSorted([]string{path, real}) {
-			args = bindIfExists(args, "--ro-bind", target)
-			for _, grant := range write {
-				if isAncestor(target, grant) {
-					args = append(args, "--bind", grant, grant)
+		targets := dedupSorted([]string{path, real})
+		for _, target := range targets {
+			_, statErr := os.Lstat(target)
+			if os.IsNotExist(statErr) {
+				if control[path] || control[target] || filepath.Ext(filepath.Base(target)) == "" {
+					ensure = appendMissing(ensure, target)
+					args = append(args, "--ro-bind", target, target)
 				}
+				continue
+			}
+			if statErr != nil {
+				return nil, nil, fmt.Errorf("inspect protected path %s: %w", target, statErr)
+			}
+			args = append(args, "--ro-bind", target, target)
+		}
+		var rebound []string
+		for _, target := range targets {
+			for _, grant := range writable {
+				under := isAncestor(target, grant) || isAncestor(target, resolveReal(grant))
+				if !under || slices.Contains(rebound, grant) {
+					continue
+				}
+				rebound = append(rebound, grant)
+				args = append(args, "--bind", grant, grant)
 			}
 		}
 	}
-	return args
+	return args, ensure, nil
+}
+
+// appendMissing adds values not already present, preserving order.
+func appendMissing(values []string, additions ...string) []string {
+	for _, value := range additions {
+		if !slices.Contains(values, value) {
+			values = append(values, value)
+		}
+	}
+	return values
 }

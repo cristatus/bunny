@@ -47,6 +47,9 @@ type Prepared struct {
 	// still resolve a package. Taken from the layout rather than written into
 	// a policy, so they follow $BUNNY_HOME.
 	LayoutRoots []string
+	// ControlRoots are Bunny's host-consumed and control directories, kept
+	// read-only even under a write grant that covers them.
+	ControlRoots []string
 }
 
 // Launcher builds launch environments. It carries the four things every launch
@@ -114,17 +117,18 @@ func (l *Launcher) Prepare(m *manifest.Manifest, name string, userArgs []string)
 	}
 
 	return &Prepared{
-		Manifest:    m,
-		Binary:      bin,
-		BinPath:     binPath,
-		CmdArgs:     cmdArgs,
-		Env:         env,
-		Injected:    injected,
-		Vars:        vars,
-		BunnyEnv:    l.Paths.RuntimeEnv(),
-		ConfigFile:  l.Paths.UserConfigFile(),
-		DepRoots:    depRoots,
-		LayoutRoots: l.Paths.LayoutRoots(),
+		Manifest:     m,
+		Binary:       bin,
+		BinPath:      binPath,
+		CmdArgs:      cmdArgs,
+		Env:          env,
+		Injected:     injected,
+		Vars:         vars,
+		BunnyEnv:     l.Paths.RuntimeEnv(),
+		ConfigFile:   l.Paths.UserConfigFile(),
+		DepRoots:     depRoots,
+		LayoutRoots:  l.Paths.LayoutRoots(),
+		ControlRoots: l.Paths.ControlRoots(),
 	}, nil
 }
 
@@ -152,16 +156,17 @@ func (l *Launcher) PrepareGlobal(m *manifest.Manifest, exePath string, userArgs 
 		return nil, err
 	}
 	return &Prepared{
-		Manifest:    m,
-		BinPath:     exePath,
-		CmdArgs:     slices.Clone(userArgs),
-		Env:         env,
-		Injected:    injected,
-		Vars:        vars,
-		BunnyEnv:    l.Paths.RuntimeEnv(),
-		ConfigFile:  l.Paths.UserConfigFile(),
-		DepRoots:    depRoots,
-		LayoutRoots: l.Paths.LayoutRoots(),
+		Manifest:     m,
+		BinPath:      exePath,
+		CmdArgs:      slices.Clone(userArgs),
+		Env:          env,
+		Injected:     injected,
+		Vars:         vars,
+		BunnyEnv:     l.Paths.RuntimeEnv(),
+		ConfigFile:   l.Paths.UserConfigFile(),
+		DepRoots:     depRoots,
+		LayoutRoots:  l.Paths.LayoutRoots(),
+		ControlRoots: l.Paths.ControlRoots(),
 	}, nil
 }
 

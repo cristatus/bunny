@@ -690,6 +690,61 @@ func TestExplainReportsAMaskedCwdAsHidden(t *testing.T) {
 	}
 }
 
+func TestHardenedWriteGrantCannotUnprotectControlRoots(t *testing.T) {
+	p, hostHome := hardenedPrepared(t)
+	root := filepath.Join(hostHome, ".bunny")
+	bin := filepath.Join(root, "bin")
+	share := filepath.Join(root, "share")
+	state := filepath.Join(root, "state")
+	dataRoot := filepath.Join(root, "data")
+	dataDir := filepath.Join(dataRoot, "tool")
+	for _, dir := range []string{bin, share, state, dataDir, filepath.Join(dataRoot, "other")} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.LayoutRoots = []string{bin}
+	p.ControlRoots = []string{
+		share, state,
+		filepath.Join(root, "current"),
+		filepath.Join(root, "staging"),
+		filepath.Join(root, "cache"),
+		dataRoot,
+	}
+	p.Vars["data"] = dataDir
+	policy := finalized(t, &PackageSandbox{
+		Boundary: "hardened",
+		FS:       FSPolicy{Write: []string{"~/.bunny"}, WriteSet: true},
+	})
+	plan, err := buildSandboxPlan(p, policy, "/work", hostHome, sandboxContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := indexSequence(plan.args, []string{"--bind", root, root})
+	if grant < 0 {
+		t.Fatalf("write grant missing: %v", plan.args)
+	}
+	for _, path := range p.ControlRoots {
+		at := lastIndexSequence(plan.args, []string{"--ro-bind", path, path})
+		if at < grant {
+			t.Errorf("control root %s must be ro-bound after the covering write grant: %v", path, plan.args)
+		}
+	}
+	own := lastIndexSequence(plan.args, []string{"--bind", dataDir, dataDir})
+	roData := lastIndexSequence(plan.args, []string{"--ro-bind", dataRoot, dataRoot})
+	if own < roData {
+		t.Errorf("the package's own data dir must be rebound writable under the protected data root: %v", plan.args)
+	}
+	if slices.Contains(plan.args, "--bind") && indexSequence(plan.args, []string{"--bind", filepath.Join(dataRoot, "other"), filepath.Join(dataRoot, "other")}) >= 0 {
+		t.Errorf("another package's data dir was left writable: %v", plan.args)
+	}
+	for _, missing := range []string{filepath.Join(root, "current"), filepath.Join(root, "staging"), filepath.Join(root, "cache")} {
+		if !slices.Contains(plan.ensureDirs, missing) {
+			t.Errorf("missing control root %s must be ensured at exec: %v", missing, plan.ensureDirs)
+		}
+	}
+}
+
 func TestHardenedWriteGrantCannotUnprotectBunnyLayout(t *testing.T) {
 	p, hostHome := hardenedPrepared(t)
 	bin := filepath.Join(hostHome, ".local", "bunny", "bin")
