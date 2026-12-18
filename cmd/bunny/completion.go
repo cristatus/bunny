@@ -362,7 +362,8 @@ const bashCompletion = `_bunny() {
         pin|unpin)                COMPREPLY=( $(compgen -W "$(bunny complete-capabilities 2>/dev/null)" -- "$cur") ) ;;
         update|clean|run)         COMPREPLY=( $(compgen -W "$(bunny complete-ids --installed 2>/dev/null)" -- "$cur") ) ;;
         reshim)                   COMPREPLY=( $(compgen -W "$(bunny complete-ids --installed 2>/dev/null) $(bunny complete-capabilities 2>/dev/null)" -- "$cur") ) ;;
-        init|completion)          COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") ) ;;
+        init)                     COMPREPLY=( $(compgen -W "bash zsh fish sh" -- "$cur") ) ;;
+        completion)               COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") ) ;;
     esac
 }
 complete -F _bunny bunny
@@ -454,7 +455,8 @@ case $sub in
     pin|unpin) compadd -- ${(f)"$(bunny complete-capabilities 2>/dev/null)"} ;;
     update|clean|run) compadd -- ${(f)"$(bunny complete-ids --installed 2>/dev/null)"} ;;
     reshim) compadd -- ${(f)"$(bunny complete-ids --installed 2>/dev/null)"} ${(f)"$(bunny complete-capabilities 2>/dev/null)"} ;;
-    init|completion) compadd -- bash zsh fish ;;
+    init) compadd -- bash zsh fish sh ;;
+    completion) compadd -- bash zsh fish ;;
 esac
 `
 
@@ -537,7 +539,8 @@ complete -c bunny -f -n '__fish_seen_subcommand_from run; and __bunny_run_needs_
 complete -c bunny -F -n '__fish_seen_subcommand_from run; and not __bunny_run_needs_id'
 complete -c bunny -f -n '__fish_seen_subcommand_from use; and not __fish_seen_subcommand_from dev' -a '(__bunny_provider_ids)'
 complete -c bunny -f -n '__fish_seen_subcommand_from pin unpin' -a '(__bunny_capabilities)'
-complete -c bunny -f -n '__fish_seen_subcommand_from init completion' -a 'bash zsh fish'
+complete -c bunny -f -n '__fish_seen_subcommand_from init' -a 'bash zsh fish sh'
+complete -c bunny -f -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'
 complete -c bunny -f -n '__fish_seen_subcommand_from dev; and not __fish_seen_subcommand_from update validate' -a 'update validate'
 complete -c bunny -f -n '__fish_seen_subcommand_from dev; and __fish_seen_subcommand_from update' -a '(__bunny_ids)'
 # per-subcommand flags

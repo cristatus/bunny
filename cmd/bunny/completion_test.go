@@ -176,6 +176,9 @@ func TestCompletionScript(t *testing.T) {
 		if strings.Contains(s, "__SUBCMDS__") || strings.Contains(s, "__GLOBALS__") || strings.Contains(s, "__LOGLEVELS__") {
 			t.Errorf("%s script left an uninterpolated placeholder", shell)
 		}
+		if !strings.Contains(s, "bash zsh fish sh") {
+			t.Errorf("%s script must offer the sh shell mode for init", shell)
+		}
 		// Global flags completable anywhere (bash/zsh as --flag, fish as -l flag).
 		for _, f := range []string{"log-level", "no-progress", "version", "help"} {
 			if !strings.Contains(s, f) {

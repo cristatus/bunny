@@ -71,7 +71,9 @@ const zshCompletionsBody = `  emulate -L zsh -o extendedglob
     IFS=$' \t' read -rA tag < $f
     case $tag[1] in
     ('#compdef')
-      if [[ $tag[2] = -[pPkK](n|) ]]; then
+      if [[ $tag[2] = -[kK](n|) ]]; then
+        compdef ${tag[2]}na ${f:t} "${(@)tag[3,-1]}"
+      elif [[ $tag[2] = -[pP](n|) ]]; then
         compdef ${tag[2]}a ${f:t} "${(@)tag[3,-1]}"
       else
         compdef -a ${f:t} "${(@)tag[2,-1]}"

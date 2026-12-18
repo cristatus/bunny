@@ -214,3 +214,35 @@ func TestInitSnippetRegistersCompletionsAfterCompinit(t *testing.T) {
 		t.Error("zsh: snippet must not re-run compinit")
 	}
 }
+
+// Registering a completion file that binds a key must not overwrite an
+// existing user binding, matching compinit's -n behaviour.
+func TestZshCompletionKeyBindingDoesNotOverrideUser(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not installed")
+	}
+	p := paths.At(t.TempDir())
+	dir := p.ZshCompletions()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "_keytest"), []byte("#compdef -k complete-word ^X\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	dump := filepath.Join(home, "dump")
+	script := "autoload -Uz compinit; compinit -d " + shellWord(dump) + "\n" +
+		"bindkey '^X' self-insert\n" +
+		initSnippet(p, "zsh") +
+		"bindkey '^X'\n"
+	cmd := exec.Command(zsh, "-f", "-c", script)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); !strings.Contains(got, "self-insert") {
+		t.Errorf("^X binding after snippet = %q, want the user's self-insert binding", got)
+	}
+}
