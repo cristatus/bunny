@@ -359,6 +359,34 @@ func TestRecordedIntegrationFilesMustBeAbsolute(t *testing.T) {
 // SetSource("") promises to keep a known source, but SetInstalled rebuilt
 // the package record first, so a reinstall from a catalog that cannot name
 // itself erased it anyway.
+func TestSetInstalledReconcilesChangedCapability(t *testing.T) {
+	s := Empty()
+	s.SetInstalled("node-22", "22", "node", "sdk")
+	s.SetInstalled("node-24", "24", "node", "sdk")
+	if err := s.SetProvider("node", "node-22"); err != nil {
+		t.Fatal(err)
+	}
+
+	s.SetInstalled("node-22", "23", "runtime", "sdk")
+	if err := s.Validate(); err != nil {
+		t.Fatalf("changed capability left invalid state: %v", err)
+	}
+	if got := s.Providers["node"]; got != "node-24" {
+		t.Errorf("fallback provider for node = %q, want node-24", got)
+	}
+	if got := s.Providers["runtime"]; got != "node-22" {
+		t.Errorf("new capability provider = %q, want node-22", got)
+	}
+
+	s.SetInstalled("node-24", "25", "", "sdk")
+	if err := s.Validate(); err != nil {
+		t.Fatalf("removed capability left invalid state: %v", err)
+	}
+	if got, ok := s.Providers["node"]; ok {
+		t.Errorf("removed capability still mapped to %q", got)
+	}
+}
+
 func TestReinstallKeepsTheKnownSource(t *testing.T) {
 	s := Empty()
 	s.SetInstalled("rg", "14.0", "", "cli")

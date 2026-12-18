@@ -296,6 +296,11 @@ func (s *State) ActivatesOnInstall(id, capability string) bool {
 // active yet; installing an additional provider (e.g. a second JDK) leaves the
 // current one active — switch with `bunny use`.
 func (s *State) SetInstalled(id, version, provides, kind string) {
+	previous := s.Packages[id]
+	lost := previous.Provides != "" && previous.Provides != provides && s.Providers[previous.Provides] == id
+	if lost {
+		delete(s.Providers, previous.Provides)
+	}
 	s.Packages[id] = Package{
 		Version:   version,
 		Installed: time.Now(),
@@ -303,11 +308,16 @@ func (s *State) SetInstalled(id, version, provides, kind string) {
 		Kind:      kind,
 		// Kept across a reinstall, as SetSource promises: a source that
 		// cannot name itself must not erase the one already known.
-		Source: s.Packages[id].Source,
+		Source: previous.Source,
 	}
 	if provides != "" {
 		if _, ok := s.Providers[provides]; !ok {
 			s.Providers[provides] = id
+		}
+	}
+	if lost {
+		if fallback := s.ResolveProviderMin(previous.Provides, 0); fallback != "" {
+			s.Providers[previous.Provides] = fallback
 		}
 	}
 }
