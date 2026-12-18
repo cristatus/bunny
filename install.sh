@@ -5,7 +5,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/cristatus/bunny/main/install.sh | sh
 #
 # Environment:
-#   BUNNY_VERSION   Specific version to install (e.g. v0.8.0). Defaults to latest.
+#   BUNNY_VERSION   Specific version to install (e.g. v0.9.0). Defaults to latest.
 #   BUNNY_HOME      Bunny's root, as an absolute path. The binary lands at
 #                   $BUNNY_HOME/bin/bunny. If unset, uses the release's default.
 

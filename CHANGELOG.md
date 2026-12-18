@@ -7,6 +7,8 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-18
+
 ### Added
 
 - `bunny install --project` provisions missing SDKs from effective project pins,
@@ -20,8 +22,8 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `~/.bunny/current/<capability>` links to the active provider, following
   `bunny use`.
 - `links:` in `config.yaml` keeps a path of your choosing, such as
-  `~/opt/jdk-21`, linked to a package's install directory. Doctor reports a
-  missing or occupied link.
+  `~/opt/jdk-21`, linked to a package's install directory. Doctor reports
+  missing, stale, wrong-target, or occupied links.
 - Doctor warns when the desktop session does not yet find bunny's
   applications, and says whether to run `bunny setup` or log in again.
 
@@ -50,9 +52,19 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A command waiting on the mutation lock recovers an interrupted install before
-  touching state; `bunny clean` restores a package link an interrupted uninstall
-  moved into staging, and committed recovery rebuilds current links, configured
-  links and seeded data.
+  touching state; interrupted uninstalls are journaled and recover their link,
+  shims and desktop integration before state commits or finish cleanup after,
+  while `bunny clean` retains staging when restoration fails; committed
+  recovery rebuilds current links, configured links and seeded data.
+- Reinstalling a package whose ID matches a capability no longer overrides the
+  active provider selected with `bunny use`, including during `--project`
+  preflight.
+- Updates that change or remove an active package's capability reconcile the
+  old provider mapping, selecting a fallback provider when another package
+  provides the old capability.
+- Integration file ownership is stored relative to Bunny's root, so moving or
+  copying `$BUNNY_HOME` keeps icons, completions and man pages attached to the
+  relocated files; existing records migrate when state loads.
 - Hardened sandbox: a write grant covering Bunny's root keeps `share`, the
   state journal and lock, `current`, staging, cache and other packages' data
   read-only, while the package's own `{data}` stays writable.
@@ -69,6 +81,8 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   files; uninstalling an inactive provider no longer needs the active
   provider's manifest; a provider-switch rollback keeps pre-existing global
   command shims; and `pin`/`unpin` serialize with other mutations.
+- `bunny setup` escapes `$` and `\` in `environment.d` values, and `install.sh`
+  quotes the setup commands it prints.
 - zsh: `bunny init` registers bunny's completions itself instead of re-running
   `compinit`, which rebuilt `~/.zcompdump` twice on every shell start, without
   overriding existing key bindings.
@@ -711,7 +725,8 @@ Initial public release.
   validation.
 - Install-time `prepare:` steps isolated via Bubblewrap where required.
 
-[Unreleased]: https://github.com/cristatus/bunny/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/cristatus/bunny/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/cristatus/bunny/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/cristatus/bunny/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/cristatus/bunny/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/cristatus/bunny/compare/v0.6.0...v0.7.0
