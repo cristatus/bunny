@@ -202,8 +202,9 @@ func parseChecksumFile(content, targetFile, algorithm string, validator func(str
 		return false, ""
 	}
 
-	// Single bare hash.
-	if len(lines) == 1 && !strings.Contains(content, " ") {
+	// Single bare hash, only where the file itself is the checksum of this
+	// artifact. A release-wide list must still name the target below.
+	if lastResort && len(lines) == 1 && !strings.Contains(content, " ") {
 		if ok, algo := validate(content); ok {
 			return strings.ToLower(content), algo, nil
 		}

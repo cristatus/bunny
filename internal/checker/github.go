@@ -28,6 +28,14 @@ func (g *GitHub) Check(ctx context.Context, cfg *manifest.UpdateConfig, currentV
 		return nil, fmt.Errorf("github checker requires 'repo'")
 	}
 
+	var tagRe *regexp.Regexp
+	if cfg.TagPattern != "" {
+		re, err := regexp.Compile(cfg.TagPattern)
+		if err != nil {
+			return nil, fmt.Errorf("invalid tag-pattern %q: %w", cfg.TagPattern, err)
+		}
+		tagRe = re
+	}
 	tag, err := g.latestTag(ctx, cfg.Repo)
 	if err != nil {
 		return nil, err
@@ -40,8 +48,8 @@ func (g *GitHub) Check(ctx context.Context, cfg *manifest.UpdateConfig, currentV
 	// none matches, signal "no update" rather than let extractVersion's
 	// fallback emit the unrelated tag as the new version.
 	var assets []ghAsset
-	if cfg.TagPattern != "" {
-		if re, err := regexp.Compile(cfg.TagPattern); err == nil && !re.MatchString(tag) {
+	if tagRe != nil {
+		if !tagRe.MatchString(tag) {
 			altTag, altAssets := g.searchReleases(ctx, cfg.Repo, cfg.TagPattern, cfg.Asset)
 			if altTag == "" {
 				return &Result{

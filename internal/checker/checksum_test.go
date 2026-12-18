@@ -82,6 +82,16 @@ func TestParseChecksumFileNeverBorrowsAnotherFilesHash(t *testing.T) {
 	}
 }
 
+func TestParseChecksumListRejectsABareHash(t *testing.T) {
+	a := strings.Repeat("a", 64)
+	if hash, _, err := parseChecksumList(a, "tool.tar.gz", "", nil); err == nil {
+		t.Fatalf("a release-wide list with one bare hash must not identify the target: got %q", hash)
+	}
+	if hash, _, err := parseChecksumFile(a, "tool.tar.gz", "", nil, true); err != nil || hash != a {
+		t.Errorf("a per-file bare hash keeps its meaning: got %q, %v", hash, err)
+	}
+}
+
 // The npm registry answers HEAD without a Content-Length but reports the
 // file's size in the Content-Range of a one-byte ranged GET.
 func TestFetchFileSizeFallsBackToARangedGet(t *testing.T) {

@@ -101,6 +101,13 @@ func (l latestRedirect) RoundTrip(r *http.Request) (*http.Response, error) {
 	return l.pages.RoundTrip(r)
 }
 
+func TestGitHubRejectsInvalidTagPattern(t *testing.T) {
+	cfg := &manifest.UpdateConfig{Type: "github", Repo: "o/tool", TagPattern: "v("}
+	if _, err := (&GitHub{}).Check(context.Background(), cfg, "1.0", ""); err == nil || !strings.Contains(err.Error(), "invalid tag-pattern") {
+		t.Errorf("invalid tag-pattern: got %v, want a pattern error", err)
+	}
+}
+
 func TestPrereleaseTag(t *testing.T) {
 	re := regexp.MustCompile(`v([0-9.]+)`)
 	for tag, want := range map[string]bool{"v0.171.2-pre": true, "v1.2.0-rc1": true, "v1.2.0": false, "v1.2.0-linux": false} {
